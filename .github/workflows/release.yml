@@ -96,20 +96,27 @@ jobs:
           echo "npm install failed on all 3 attempts"
           exit 1
 
+      - name: Configure code signing (optional)
+        shell: bash
+        env:
+          SIGN_LINK: ${{ matrix.os == 'windows-latest' && secrets.WIN_CSC_LINK || matrix.os == 'macos-latest' && secrets.MAC_CSC_LINK || '' }}
+          SIGN_PASSWORD: ${{ matrix.os == 'windows-latest' && secrets.WIN_CSC_KEY_PASSWORD || matrix.os == 'macos-latest' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+        run: |
+          # electron-builder treats an empty CSC_LINK as a path (the project folder) and fails,
+          # so the variables are exported only when the secrets exist. Unsigned otherwise.
+          if [ -n "$SIGN_LINK" ]; then
+            echo "CSC_LINK=$SIGN_LINK" >> "$GITHUB_ENV"
+            echo "CSC_KEY_PASSWORD=$SIGN_PASSWORD" >> "$GITHUB_ENV"
+          fi
+
       - name: Build Windows installer
         if: matrix.os == 'windows-latest'
-        # Optional code signing; unsigned when the secrets are not set.
-        env:
-          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npm run dist -- --win
 
       - name: Build macOS installer
         if: matrix.os == 'macos-latest'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
         run: npm run dist -- --mac
 
       - name: Build Linux installer
