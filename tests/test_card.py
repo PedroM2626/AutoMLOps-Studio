@@ -72,7 +72,6 @@ def test_upload_filename_guard_never_yields_a_traversable_name():
     """The RL environment upload writes under tmp/ using the client-supplied name, so the
     guard's contract is: either reject, or return a flat name with no separators and no
     parent-directory component - anything else escapes the directory."""
-    import os
     from src.utils.helpers import safe_upload_filename
 
     assert safe_upload_filename("cartpole_env.py", "py") == "cartpole_env.py"

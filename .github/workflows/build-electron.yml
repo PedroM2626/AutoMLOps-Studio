@@ -40,12 +40,20 @@ jobs:
 
       - name: Build Electron App (Windows)
         if: matrix.os == 'windows-latest'
+        # Optional code signing: add WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD repository secrets
+        # (a base64 .pfx and its password). Without them the installer is built unsigned.
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npm run dist -- --win
 
       - name: Build Electron App (macOS)
         if: matrix.os == 'macos-latest'
+        # Optional signing secrets: MAC_CSC_LINK, MAC_CSC_KEY_PASSWORD.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
         run: npm run dist -- --mac
 
       - name: Build Electron App (Linux)

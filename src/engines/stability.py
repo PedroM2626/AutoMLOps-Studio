@@ -585,7 +585,7 @@ class StabilityAnalyzer:
                     'cv': (std_val / mean_val) if mean_val != 0 else 0,
                     'stability_score': user_stability_score
                 }
-            except Exception as e:
+            except Exception:
                 pass
                 
         return pd.DataFrame(summary).T

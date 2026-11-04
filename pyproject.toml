@@ -1,0 +1,90 @@
+[project]
+name = "automlops-studio"
+version = "5.12.0"
+description = "End-to-end AutoML and MLOps platform: training, tracking, serving, drift monitoring"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Pedro Morato Lahoz" }]
+requires-python = ">=3.13"
+
+# Direct dependencies only, as compatible ranges. `requirements.txt` is the frozen,
+# fully-tested lock (what CI, Docker and the desktop app install); this list is for people
+# who want a lighter or custom install:  pip install -e ".[vision]"
+dependencies = [
+    "numpy>=2.3,<3",
+    "pandas>=2.3,<3",
+    "scikit-learn>=1.7,<1.8",
+    "scipy>=1.16,<2",
+    "joblib>=1.5,<2",
+    "statsmodels>=0.14,<1",
+    "optuna>=4.7,<5",
+    "xgboost>=3.1,<4",
+    "lightgbm>=4.6,<5",
+    "catboost>=1.2,<2",
+    "imbalanced-learn>=0.14,<1",
+    "category_encoders>=2.9,<3",
+    "featuretools>=1.31,<2",
+    "shap>=0.50,<1",
+    "skl2onnx>=1.19,<2",
+    "onnx>=1.22,<2",
+    "mlflow>=3.16,<4",
+    "streamlit>=1.54,<2",
+    "plotly>=6.3,<7",
+    "matplotlib>=3.10,<4",
+    "seaborn>=0.13,<1",
+    "fastapi>=0.121,<1",
+    "uvicorn>=0.38,<1",
+    "pydantic>=2.12,<3",
+    "prometheus-client>=0.25,<1",
+    "python-dotenv>=1.2,<2",
+    "huggingface-hub>=0.36,<1",
+    "nbformat>=5.10,<6",
+    "requests>=2.34,<3",
+    "PyYAML>=6.0,<7",
+    "psutil>=7.1,<8",
+]
+
+[project.optional-dependencies]
+# Computer Vision engine (src/engines/vision.py) and PyTorch LSTM/TCN forecasters
+vision = ["torch>=2.9,<3", "torchvision>=0.24,<1", "pillow>=12,<13"]
+# Transformer fine-tuning and Sentence-Transformer text embeddings
+nlp = ["torch>=2.9,<3", "transformers>=4.57.1,<5", "sentence-transformers>=5.1,<6"]
+# Reinforcement learning. box2d enables LunarLander and BipedalWalker; it needs a C++
+# toolchain and SWIG on platforms without a prebuilt wheel.
+rl = ["gymnasium>=1.2,<2", "stable_baselines3>=2.7,<3", "d3rlpy>=2.3,<3", "pygame>=2.6,<3", "torch>=2.9,<3"]
+box2d = ["box2d>=2.3.10,<3"]
+dev = ["pytest>=8.3,<9", "pytest-mock>=3.14,<4", "pytest-cov>=6,<8", "httpx>=0.28,<1", "ruff>=0.8"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["api", "app", "automl_engine", "debug_manager"]
+
+[tool.setuptools.packages.find]
+include = ["src*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning", "ignore::UserWarning"]
+
+[tool.coverage.run]
+# `include` patterns, not `source`: with `source` coverage imports the packages before pytest
+# does, and importing numpy twice fails ("_CopyMode.IF_NEEDED is neither True nor False").
+include = ["src/*", "api.py", "automl_engine.py"]
+omit = ["src/ui/*", "venv/*", ".venv/*"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+extend-exclude = ["venv", "mlruns", "data_lake", "models"]
+
+[tool.ruff.lint]
+# Correctness only: syntax errors and the pyflakes rules for undefined names, names used
+# before a local import shadows them, redefinitions and malformed literals. Unused imports
+# (F401, intentional re-exports), unused variables (F841) and bare `except` (E722) are left
+# off so the check can gate CI without churning the code; style rules are not enabled.
+select = ["E9", "F"]
+ignore = ["F401", "F841"]

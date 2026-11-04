@@ -43,15 +43,15 @@ CONFIG_FROM_UI = {"lr": 0.0035, "batch_size": 16}
 
 
 def _app_literal(name):
-    """Read a list literal out of app.py without importing the Streamlit script."""
-    tree = ast.parse((REPO_ROOT / "app.py").read_text(encoding="utf-8"))
+    """Read a list literal out of the AutoML section module without importing the Streamlit script."""
+    tree = ast.parse((REPO_ROOT / "src" / "ui" / "sections" / "automl.py").read_text(encoding="utf-8"))
     found = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Name) and target.id == name:
                     found.append(ast.literal_eval(node.value))
-    assert found, f"{name} is no longer defined in app.py - the UI/engine sync guard is stale"
+    assert found, f"{name} is no longer defined in src/ui/sections/automl.py - the UI/engine sync guard is stale"
     return found
 
 

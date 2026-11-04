@@ -2,7 +2,7 @@
 
 ### Comprehensive Automated Machine Learning & MLOps Platform
 
-[![Version](https://img.shields.io/badge/Version-5.11.1-blue)](https://github.com/PedroM2626/AutoMLOps-Studio)
+[![Version](https://img.shields.io/badge/Version-5.12.0-blue)](https://github.com/PedroM2626/AutoMLOps-Studio)
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit%20Cloud-FF4B4B?style=flat&logo=streamlit&logoColor=white)](https://automlops-studio.streamlit.app/)
@@ -14,7 +14,7 @@
 
 **🔗 Live Demo:** the platform is deployed on [Streamlit Cloud](https://automlops-studio.streamlit.app/).
 
-> 📖 For the full in-depth documentation, see [`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md).
+> 📖 For the full in-depth documentation, see [`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md). Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
@@ -49,15 +49,15 @@ Models degrade over time. By serving the model via the FastAPI endpoint, all inc
 ## 🌟 Key Features
 
 ### 1. 🖥️ A Unified GUI with 8 Sections
-The entire interface is a single Streamlit application (`app.py`) organized into 8 navigable sections:
+The interface is a single Streamlit application (`app.py` routes to one module per section in `src/ui/sections/`) organized into 8 navigable sections:
 **Overview**, **Data**, **AutoML**, **Reinforcement Learning**, **Experiments**, **Registry & Deploy**, **Monitoring**, and **What-If Simulator**.
 
 ### 2. 🤖 Multi-Domain Machine Learning
 - **Tabular Data**: An Optuna-driven AutoML engine covering Classification, Regression (including NLP regression via fine-tuned Transformers, **Multi-Output / Multivariate Regression**, and **Quantile Regression with a calibrated prediction interval**), Forecasting (including LSTM/TCN deep models), **Forecast Classification**, Survival Analysis, Uplift Modeling, Clustering, **Time-Series Clustering**, Anomaly Detection (**11 detectors**), **Density Estimation**, Ranking, Multi-Label & Multi-Task, Association Rules, and Dimensionality Reduction — with presets, early stopping, and time budgets.
   > Survival Analysis expects **two target columns** (duration, event flag) and Uplift Modeling expects **two** as well (treatment, outcome); both are selected in the wizard as a multi-column target. Dimensionality Reduction is fitted against a label so that PCA, TruncatedSVD, LDA, NCA and PLS all stay trainable.
 - **Customizable Preprocessing**: Choose the numeric scaler (Automatic/Standard, None, MinMax, Robust, MaxAbs, Quantile, Power/Yeo-Johnson), the imputation strategy (median, mean, most frequent, constant), the categorical encoding mode (automatic, One-Hot only, Ordinal only) with a configurable cardinality threshold, and optional Winsorization (quantile clipping) of outliers. Scaling can also be **overridden per model** in the Model Selection step. For text columns, the **NLP Text Preprocessing** panel lets you choose the vectorizer — **TF-IDF, Bag-of-Words (counts), Binary Bag-of-Words, Feature Hashing, Contextual Embeddings (Sentence-Transformers) or raw-text passthrough** — plus cleaning mode (standard / god mode / none), n-gram range, vocabulary size, stop-word removal with language selection, and sublinear TF scaling.
-- **Computer Vision**: Train models for Image Classification, Image Multi-Label, Semantic Segmentation (DeepLabV3) and Image Anomaly Detection, with selectable backbones (ResNet, MobileNetV2, EfficientNet, DenseNet, VGG). Object Detection (Faster R-CNN) and Pose Estimation (Keypoint R-CNN) are still constructible in `CVAutoMLTrainer`, but their training path is not implemented and now raises `NotImplementedError` instead of reporting a fake zero-loss run, so the Vision Studio no longer offers them.
-- **Reinforcement Learning**: A complete module for training agents with **PPO, DQN, A2C, SAC, and TD3** (stable-baselines3) on 9 Gymnasium environments (CartPole, LunarLander, BipedalWalker, …), plus **offline RL via d3rlpy**, custom Gymnasium environment upload, training wrappers, Optuna hyperparameter tuning, and live reward visualization.
+- **Computer Vision**: Train models for Image Classification, Image Multi-Label, Semantic Segmentation (DeepLabV3), Image Anomaly Detection, **Object Detection** (Faster R-CNN) and **Pose Estimation** (Keypoint R-CNN). The classification tasks have selectable backbones (ResNet, MobileNetV2, EfficientNet, DenseNet, VGG). Detection and pose train from a COCO JSON (images + annotations; keypoints for pose) and report precision, recall and F1 at IoU 0.5 (plus PCK for pose).
+- **Reinforcement Learning**: A complete module for training agents with **PPO, DQN, A2C, SAC, and TD3** (stable-baselines3) on 8 Gymnasium environments — CartPole, MountainCar, MountainCarContinuous, Pendulum and Acrobot, plus LunarLander-v3 and BipedalWalker (normal and Hardcore) when the optional Box2D engine is installed — **offline RL via d3rlpy**, custom Gymnasium environment upload, training wrappers, Optuna hyperparameter tuning, and live reward visualization.
 
 ### 3. 🧪 Experiments & MLOps Integration
 - **MLflow Tracking**: Every experiment run is automatically tracked — configurations, hyperparameters, metrics, and model artifacts (including `rl_config.json`/`rl_config.yaml` for RL runs). Optional remote tracking via DagsHub.
@@ -68,9 +68,9 @@ The entire interface is a single Streamlit application (`app.py`) organized into
 - **5 Pillars of ML**: Every model receives an anatomical profile across the 5 Pillars (see below).
 
 ### 4. 📡 Serving, Monitoring & Deployment
-- **FastAPI Serving**: Production-ready API (`api.py`) for real-time inference, protected by an API key (`x-api-key` header), with liveness/readiness health endpoints.
-- **Live Telemetry**: Every `/predict` call is logged to a SQLite telemetry database for drift and performance analysis.
-- **Drift Monitoring**: Statistical drift detection (KS test for numeric features, chi-squared for categorical) plus Deepchecks data-integrity reports.
+- **FastAPI Serving**: API (`api.py`) for real-time inference, protected by an API key (`x-api-key` header, constant-time comparison), with liveness/readiness probes, a per-caller rate limit, row-count and body-size caps, Prometheus metrics (`/metrics`), and endpoints to list and hot-switch the served model (`/models`, `/models/reload`).
+- **Live Telemetry**: Every `/predict` call is logged to a SQLite telemetry database (with configurable retention) for drift and performance analysis.
+- **Drift Monitoring**: Statistical drift detection (KS test for numeric features, chi-squared for categorical) in the Data and Monitoring pages, plus a **scheduled drift check** (`python -m src.core.drift_monitor`) that appends alerts to a JSONL file and can POST them to a webhook.
 - **What-If Simulator**: Interactively test models against hypothetical inputs.
 - **Deployment Options**: Push models to the Hugging Face Hub, or export a standalone API bundle (FastAPI app + requirements + Dockerfile) as a zip.
 
@@ -116,8 +116,8 @@ The entire interface is a single Streamlit application (`app.py`) organized into
 | **Computer Vision** | `image_classification` | **Task Type** | Assign one class to each image. | `val_acc`, `val_loss` |
 | **Computer Vision** | `image_multi_label` | **Task Type** | Assign multiple labels to each image. | `val_acc`, `val_loss` |
 | **Computer Vision** | `image_segmentation` | **Task Type** | Pixel-wise semantic segmentation. | `val_score`, `val_loss` |
-| **Computer Vision** | `object_detection` | **Task Type** | Detect objects and bounding boxes. | Benchmark metrics |
-| **Computer Vision** | `pose_estimation` | **Task Type** | Estimate keypoints/body joints. | Keypoint accuracy |
+| **Computer Vision** | `object_detection` | **Task Type** | Detect objects and bounding boxes (Faster R-CNN, COCO JSON). | `precision`, `recall`, `f1` @ IoU 0.5 |
+| **Computer Vision** | `pose_estimation` | **Task Type** | Estimate keypoints/body joints (Keypoint R-CNN, COCO keypoints JSON). | `pck`, `f1` @ IoU 0.5 |
 | **Reinforcement Learning** | `rl_agent` | **Task Type** | Train an agent to maximize reward via PPO, DQN, A2C, SAC, or TD3. | `episode_reward`, `mean_reward` |
 
 ---
@@ -135,65 +135,83 @@ Every model trained in **AutoMLOps Studio** undergoes an anatomical profile anal
 
 ## 🆕 What's New (Recent)
 
+Release notes live in [`CHANGELOG.md`](CHANGELOG.md). Highlights of **5.12.0**:
+
+- **Object Detection and Pose Estimation** train from COCO archives and are offered in the Vision Studio.
+- **Hardened serving API**: rate limit, request caps, Prometheus metrics, model listing/reload, telemetry retention.
+- **Scheduled drift alerts** (`python -m src.core.drift_monitor`).
+- **Modular code base**: the former single-file GUI is now `src/ui/` (theme, sidebar, one module per section) and the classical engine's custom estimators live in `src/engines/estimators.py`.
+- **Tooling**: `pyproject.toml` (dependency extras, pytest, coverage, ruff), lint and coverage in CI, and tests that fail when the documentation drifts from the code.
+
+Earlier highlights:
+
 - **Forecast Classification (`forecast_classification`)**: Predict future classes/states of sequences (e.g. up/down movement, regime labels) — the full classification model catalog with lag features derived from the categorical target, chronological holdouts, and TimeSeriesSplit validation.
 - **Time-Series Classification**: Enabling *Sequential* data on a `classification` task now automatically applies chronological splits and temporal cross-validation.
 - **TS Clustering (`ts_clustering`)**: Window-based time-series clustering — configurable window size/step, 7 summary features per series (mean, std, min, max, median, skew, trend), clustered with K-Means, DBSCAN, GMM, and friends.
 - **Density Estimation (`density_estimation`)**: KDE, Gaussian Mixture, and Histogram density models optimized by held-out log-likelihood — for tabular data, time series, and NLP (TF-IDF features are projected to a compact latent space automatically).
-- **Extended Anomaly Detection**: 11 detectors now available (IsolationForest, LOF, EllipticEnvelope, OneClassSVM, Z-Score, Modified Z-Score/MAD, Mahalanobis (incl. robust MCD), HBOS, KNN distance, PCA residual, and Rolling Residual for time series), with semi-supervised F1 optimization when labels exist.
+- **Extended Anomaly Detection**: 11 detectors now available, with semi-supervised F1 optimization when labels exist.
 - **NLP Regression**: Regression targets on text data via fine-tuned Transformer heads (BERT / DistilBERT `-reg` variants).
-- **Multi-Output Regression (`multi_regression`)**: Predict multiple continuous targets at once — every regressor in the catalog (Ridge, Random Forest, XGBoost, LightGBM, SVR, KNN, MLP, …) is automatically wrapped with sklearn's `MultiOutputRegressor`; reports averaged `r2`/`rmse`/`mae`/`mape` plus a per-output R² breakdown.
-- **Preprocessing Customization**: User-selectable scaling (Auto/Standard, None, MinMax, Robust, MaxAbs, Quantile, Power), imputation strategy, categorical encoding mode, one-hot cardinality threshold, and Winsorization — plus **per-model scaling overrides** in the Model Selection step.
-- **NLP Preprocessing Customization**: Selectable text vectorization — TF-IDF, Bag-of-Words (raw counts), Binary Bag-of-Words, Feature Hashing (fixed-width, for huge vocabularies), Contextual Embeddings (Sentence-Transformers), or raw-text passthrough for Transformer models — with cleaning modes (standard, god mode, none), n-gram ranges (1,1 → 2,2), vocabulary size control, multilingual stop-word removal, and sublinear TF scaling.
-- **Temporal & Text Characteristics**: Tabular datasets support "Contains Temporal Data" (automatic chronological validation splits plus lag/rolling-window features) and "Contains Text / NLP Data" (vectorization of text columns with the chosen strategy).
-- **Forecast Task Type**: A dedicated forecasting engine (including LSTM and TCN models implemented in pure PyTorch) integrated across all frameworks.
-- **Multi-Task Classification**: Predict multiple target columns concurrently; the interface automatically orchestrates separate training runs per target when needed.
-- **Semi-Supervised Learning**: Self-Training classification for targets containing unlabeled samples (`-1` or `NaN`), dynamically wrapping base classifiers in a `SelfTrainingClassifier`.
+- **Multi-Output Regression (`multi_regression`)**: Predict multiple continuous targets at once — every regressor in the catalog is automatically wrapped with sklearn's `MultiOutputRegressor`; reports averaged `r2`/`rmse`/`mae`/`mape` plus a per-output R² breakdown.
+- **Preprocessing Customization**: User-selectable scaling, imputation strategy, categorical encoding mode, one-hot cardinality threshold, and Winsorization — plus **per-model scaling overrides** in the Model Selection step.
+- **NLP Preprocessing Customization**: Selectable text vectorization (TF-IDF, Bag-of-Words, Binary Bag-of-Words, Feature Hashing, Sentence-Transformer embeddings, raw passthrough) with cleaning modes, n-gram ranges, vocabulary size control, multilingual stop-word removal, and sublinear TF scaling.
+- **Temporal & Text Characteristics**: Tabular datasets support "Contains Temporal Data" (automatic chronological validation splits plus lag/rolling-window features) and "Contains Text / NLP Data".
+- **Forecast Task Type**: A dedicated forecasting engine (including LSTM and TCN models implemented in pure PyTorch).
+- **Multi-Task Classification**: Predict multiple target columns concurrently; the interface orchestrates separate training runs per target when needed.
+- **Semi-Supervised Learning**: Self-Training classification for targets containing unlabeled samples (`-1` or `NaN`), wrapping base classifiers in a `SelfTrainingClassifier`.
 
 ---
 
 ## 📂 Project Structure
 
 ```
-automlops-studio/
-├── app.py                  # Entire Streamlit GUI (design system, 8 sections, wizard pipeline)
-├── api.py                  # FastAPI model-serving API (API-key protected, SQLite telemetry)
+AutoMLOps-Studio/
+├── app.py                  # Streamlit entry point: page setup, state, section router
+├── api.py                  # FastAPI model-serving API (API key, rate limit, metrics, telemetry)
 ├── automl_engine.py        # Compatibility facade re-exporting engines for api.py / tests
 ├── debug_manager.py        # Manual debug script exercising the Job Manager
 ├── electron-main.js        # Electron desktop wrapper (spawns Streamlit, embeds it)
 ├── electron-preload.js     # Electron preload (exposes desktop API via contextBridge)
+├── error_loading.html      # Page shown by the desktop app when the server cannot start
 ├── src/
-│   ├── core/               # Data processor, orchestrator, data lake, drift,
+│   ├── ui/                 # Streamlit UI: theme, sidebar, shared components,
+│   │   └── sections/       #   and one module per navigation section
+│   ├── core/               # Data processor, orchestrator, data lake, drift, drift monitor,
 │   │                       #   API-bundle exporter, whitebox notebook generator
-│   ├── engines/            # ML engines: classical AutoML, computer vision,
-│   │                       #   reinforcement learning, stability analysis,
-│   │                       #   PyTorch LSTM/TCN forecasters
+│   ├── engines/            # Classical AutoML (+ estimators, metrics, model_info), computer
+│   │                       #   vision, reinforcement learning, stability, PyTorch forecasters
 │   ├── tracking/           # Job Manager (subprocess workers), MLflow tracking, telemetry
 │   ├── deploy/             # Hugging Face Hub deployment helpers
 │   └── utils/              # SHAP explainers, 5-Pillars profiles, model cards
-├── tests/                  # pytest suite (run with `pytest -q tests/`)
-├── data_lake/              # Versioned datasets, RL trajectories, telemetry DB
-├── mlruns/                 # MLflow artifacts (metadata in sqlite:///mlflow.db)
-├── models/                 # Saved pipelines / RL agents
+├── tests/                  # pytest suite (run with `pytest`)
+├── docs/DOCUMENTATION.md   # Full technical reference
+├── CHANGELOG.md            # Release notes
+├── pyproject.toml          # Dependency extras, pytest / coverage / ruff configuration
+├── requirements.txt        # Frozen, tested dependency lock
+├── assets/icon.png         # Desktop app icon
+├── .github/workflows/      # ci.yml, build-electron.yml, release.yml
+├── .devcontainer/          # Python 3.13 dev container (Codespaces friendly)
 ├── .streamlit/config.toml  # Streamlit server config (headless, port 8501)
 ├── Dockerfile              # Python 3.13-slim image serving the app on port 7860
-├── docker-compose.yml      # 3-service stack: api, dashboard, mlflow
-└── requirements.txt        # Fully pinned dependency environment
+└── docker-compose.yml      # 3-service stack: api, dashboard, mlflow
 ```
 
-> Note: the GUI lives entirely in `app.py` (a single-file Streamlit app).
+Runtime folders created on first use (all git-ignored): `data_lake/` (datasets, RL trajectories, telemetry DB), `mlruns/` + `mlflow.db` (MLflow), `models/` (saved pipelines / RL agents).
 
 ---
 
 ## ⚙️ Setup
 
-The platform targets **Python 3.13** (the Dockerfile and CI both use 3.13; the included devcontainer uses a 3.11 image). The dependency set is heavy (PyTorch and friends — several GB), so installation may take a while.
+The platform targets **Python 3.13** (the Dockerfile, CI and the dev container all use it). The dependency set is heavy (PyTorch and friends — several GB), so installation may take a while.
 
-1. **Install the dependencies**:
+1. **Install the dependencies** into a virtual environment (the desktop app also looks for `venv/`):
 ```bash
+python -m venv venv
+venv\Scripts\activate          # Windows (use `source venv/bin/activate` on Linux/macOS)
 pip install -r requirements.txt
 ```
+`requirements.txt` is the frozen, tested lock. For a lighter install, `pyproject.toml` defines extras on top of the core: `pip install -e ".[vision]"`, `".[nlp]"`, `".[rl]"`, `".[box2d]"` (LunarLander / BipedalWalker; needs a C++ toolchain and SWIG where no wheel exists) and `".[dev]"`.
 
-2. **Create your environment file** (mandatory):
+2. **Create your environment file** (mandatory for the serving API):
 ```bash
 copy .env.example .env    # Windows (use `cp` on Linux/macOS)
 ```
@@ -205,12 +223,17 @@ Then edit `.env`. Variables actually used by the code:
 | `MLFLOW_TRACKING_URI` | No | Defaults to `sqlite:///mlflow.db` (local SQLite backend with artifacts in `mlruns/`). |
 | `MLFLOW_TRACKING_USERNAME` | No | Username for remote MLflow tracking (e.g. DagsHub). |
 | `MLFLOW_TRACKING_PASSWORD` | No | Password/token for remote MLflow tracking. |
+| `API_MAX_ROWS` | No | Most rows accepted by one `/predict` call (default 1000; larger requests get `413`). |
+| `API_MAX_BODY_BYTES` | No | Largest request body accepted (default 5000000; larger ones get `413`). |
+| `API_RATE_LIMIT_PER_MINUTE` | No | `/predict` calls per caller address per minute (default 120; beyond that `429` with `Retry-After`). |
+| `TELEMETRY_RETENTION_DAYS` | No | Telemetry rows older than this are purged when the API starts (default 90). |
+| `DRIFT_ALERT_WEBHOOK` | No | URL that `python -m src.core.drift_monitor` POSTs drift alerts to. |
 
-> Note: `LOG_LEVEL`, `MODEL_REGISTRY_PATH`, and `DATA_LAKE_PATH` were removed from `.env.example` because they are not consumed by the code (see [docs/DOCUMENTATION.md §3.3](docs/DOCUMENTATION.md#33-environment-configuration-env)).
+> Note: `LOG_LEVEL`, `MODEL_REGISTRY_PATH`, and `DATA_LAKE_PATH` are not read by the code (the paths are `models/` and `./data_lake`); see [docs/DOCUMENTATION.md §3.3](docs/DOCUMENTATION.md#33-environment-configuration-env).
 
 ### 🐳 Dev Container (GitHub Codespaces friendly)
 
-The repository ships a `.devcontainer/devcontainer.json` based on the Python 3.11 dev container image. It installs the project dependencies automatically on build and launches the Streamlit GUI on port 8501 when the container attaches, so opening the repo in GitHub Codespaces (or VS Code Dev Containers) yields a running app with no local setup.
+The repository ships a `.devcontainer/devcontainer.json` based on the Python 3.13 dev container image. It installs the project dependencies automatically on build and launches the Streamlit GUI on port 8501 when the container attaches, so opening the repo in GitHub Codespaces (or VS Code Dev Containers) yields a running app with no local setup.
 
 ---
 
@@ -228,7 +251,13 @@ python api.py
 # or
 uvicorn api:app --host 0.0.0.0 --port 8000
 ```
-Serves the newest pipeline in `models/` at `http://localhost:8000` (`/`, `/health/live`, `/health/ready`, `/predict`). Requires `API_SECRET_KEY` in `.env`.
+Serves the newest pipeline in `models/` at `http://localhost:8000`. Requires `API_SECRET_KEY` in `.env`. Endpoints: `/`, `/health/live`, `/health/ready`, `POST /predict`, and (API key required) `/metrics`, `/models`, `POST /models/reload`. Interactive docs are at `/docs`.
+
+### 🔔 Scheduled drift check
+```bash
+python -m src.core.drift_monitor --dataset my_training_data --since-days 7
+```
+Compares the last week of serving telemetry with a Data Lake baseline. Exit code `0` = no drift, `2` = drift (alert appended to `data_lake/monitoring/alerts.jsonl` and POSTed to `--webhook` / `DRIFT_ALERT_WEBHOOK`), `3` = not enough data to decide. Run it from cron, Windows Task Scheduler or a CI schedule.
 
 ### 📊 MLflow UI (optional)
 Because the tracking backend is SQLite, pass the backend store explicitly:
@@ -240,7 +269,7 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db --default-artifact-root mlruns
 ```bash
 docker compose up --build
 ```
-Spins up three services (all read `.env`, so complete the setup step first):
+Spins up three services, each with a health check. They read `.env` when it exists, and the `api` service needs `API_SECRET_KEY` from it to start:
 - **Dashboard (Streamlit)**: `http://localhost:8501`
 - **Serving API (FastAPI)**: `http://localhost:8000`
 - **MLflow UI**: `http://localhost:5000`
@@ -255,15 +284,17 @@ npm install
 npm start        # runs the app inside Electron
 npm run dist     # builds installers via electron-builder (NSIS / AppImage / DMG)
 ```
-Installers for Windows, Linux, and macOS are produced automatically by CI (see below).
+Installers for Windows, Linux, and macOS are produced automatically by CI (see below). They bundle the Electron shell and the app source, **not Python**. The app uses the interpreter in `AUTOMLOPS_PYTHON` if set, else `venv/` next to the app, else the system `python` / `python3`, and shows an explanatory error page if Streamlit cannot be imported. Installers are unsigned unless the signing secrets described in [docs §4.6](docs/DOCUMENTATION.md#46-electron-desktop-app) are configured.
 
 ---
 
 ## 🧪 Testing
 
-The project ships with a pytest suite covering the engines, tracking, data lake, API, and drift logic:
+The project ships with a pytest suite covering the engines, tracking, data lake, API, drift logic and the documentation itself (`tests/test_docs_consistency.py` fails when the versions, endpoints, environments, test files or modules named in the docs stop matching the code):
 ```bash
-pytest -q tests/
+pytest                                  # whole suite
+pytest --cov --cov-report=term-missing  # with coverage
+ruff check .                            # correctness lint (same as CI)
 ```
 
 ---
@@ -271,9 +302,9 @@ pytest -q tests/
 ## 🔁 CI/CD
 
 Three GitHub Actions workflows keep the project healthy:
-- **CI** (`ci.yml`): on every push/PR — installs dependencies on Python 3.13 and runs `pytest -q tests/`.
-- **Build Desktop App** (`build-electron.yml`): on pushes to `main`/`master` (and manually) — builds Electron installers on Windows, macOS, and Ubuntu and uploads them as artifacts.
-- **Release** (`release.yml`): on a `v*` tag push (and manually) — builds the same three installers and publishes them as a GitHub Release with notes taken from `git log`. The installers bundle the Electron shell and app source only; they launch `python -m streamlit run app.py`, so Python with `requirements.txt` installed must already be available (a `venv/` next to the app, or system Python).
+- **CI** (`ci.yml`): on every push/PR — a `lint` job (`ruff check .`), a `test` job (Python 3.13, `pytest` with coverage uploaded as an artifact, Hugging Face model cache) and a `compose` job that validates `docker-compose.yml`.
+- **Build Desktop App** (`build-electron.yml`): on pushes to `main`/`master` (and manually) — builds Electron installers on Windows, macOS, and Ubuntu (Node.js 22) and uploads them as artifacts.
+- **Release** (`release.yml`): on a `v*` tag push (and manually) — builds the same three installers and publishes them as a GitHub Release with notes taken from `git log`. The installers bundle the Electron shell and app source only; they launch `python -m streamlit run app.py`, so Python with `requirements.txt` installed must already be available.
 
 ---
 

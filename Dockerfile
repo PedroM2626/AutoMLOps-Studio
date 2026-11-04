@@ -34,5 +34,8 @@ USER appuser
 # Hugging Face Spaces uses port 7860 by default
 EXPOSE 7860
 
+# Streamlit's built-in liveness endpoint (curl is installed above)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3     CMD curl -fsS http://localhost:7860/_stcore/health || exit 1
+
 # Default command to run Streamlit on the port Hugging Face Spaces expects
 CMD ["python", "-m", "streamlit", "run", "app.py", "--server.port=7860", "--server.address=0.0.0.0"]

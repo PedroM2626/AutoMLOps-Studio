@@ -1,12 +1,13 @@
 const { app, BrowserWindow, screen } = require('electron');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const os = require('os');
 const fs = require('fs');
 const net = require('net');
 
 let mainWindow;
 let pythonProcess = null;
+let startupError = null;
 
 // Configuration
 const PREFERRED_PORT = 8501;
@@ -33,6 +34,13 @@ function findPort(preferred) {
 }
 
 function getPythonPath() {
+  // An explicit override wins, so installers can point at any interpreter.
+  const override = (process.env.AUTOMLOPS_PYTHON || '').trim();
+  if (override) {
+    console.log(`Using AUTOMLOPS_PYTHON: ${override}`);
+    return override;
+  }
+
   // Check for virtual environment first
   const venvPath = os.platform() === 'win32' 
     ? path.join(__dirname, 'venv', 'Scripts', 'python.exe')
@@ -49,9 +57,41 @@ function getPythonPath() {
   return pythonCmd;
 }
 
+// The installers do not bundle Python, so check up front that the interpreter exists and
+// can import Streamlit; otherwise the window would retry for 20 seconds and then show a
+// generic error with no hint of the cause. Returns null when fine, else a readable reason.
+function checkPython(pythonExecutable) {
+  const probe = spawnSync(pythonExecutable, ['-c', 'import streamlit'], {
+    shell: os.platform() === 'win32',
+    encoding: 'utf8',
+    timeout: 60000,
+  });
+  if (probe.error || probe.status === null) {
+    return `Python was not found ("${pythonExecutable}"). Install Python 3.13, or set AUTOMLOPS_PYTHON to its path.`;
+  }
+  if (probe.status !== 0) {
+    const detail = (probe.stderr || '').trim().split('\n').pop();
+    return `Streamlit is not installed for "${pythonExecutable}" (${detail}). Run: pip install -r requirements.txt`;
+  }
+  return null;
+}
+
+function showErrorPage(reason) {
+  if (!mainWindow) return;
+  mainWindow.loadFile(path.join(__dirname, 'error_loading.html'), {
+    query: { reason: reason || '', port: String(pyPort) },
+  }).catch((e) => console.error('Failed to load error_loading.html:', e));
+}
+
 function createPythonProcess() {
   const pythonExecutable = getPythonPath();
   const scriptPath = path.join(__dirname, 'app.py');
+
+  startupError = checkPython(pythonExecutable);
+  if (startupError) {
+    console.error(startupError);
+    return;
+  }
   
   // Verify script existence
   if (!fs.existsSync(scriptPath)) {
@@ -113,15 +153,17 @@ function createWindow() {
   // Load the Streamlit URL
   // We use a retry mechanism to wait for the server
   const loadUrlWithRetry = (retries = 0) => {
+    if (startupError) {
+      showErrorPage(startupError);
+      return;
+    }
     // Simple fetch check or just loadURL and handle fail
     mainWindow.loadURL(uiUrl).catch((err) => {
       console.log(`Server not ready, retrying... (${retries})`);
       if (retries < 20) {
         setTimeout(() => loadUrlWithRetry(retries + 1), 1000);
       } else {
-        mainWindow.loadFile(path.join(__dirname, 'error_loading.html')).catch(e => {
-            console.error('Failed to load error_loading.html:', e);
-        }); // Fallback
+        showErrorPage('The Studio server did not answer within 20 seconds.');
       }
     });
   };

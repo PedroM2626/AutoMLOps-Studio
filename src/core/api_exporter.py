@@ -82,7 +82,7 @@ if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8000)
 """
 
-DOCKERFILE_CODE = """FROM python:3.10-slim
+DOCKERFILE_CODE = """FROM python:3.13-slim
 
 WORKDIR /app
 
@@ -243,7 +243,15 @@ def stop_local_service(handle: dict) -> None:
         return
     process = handle.get("process")
     if process is not None and process.poll() is None:
-        process.terminate()
+        if sys.platform == "win32":
+            # Inside a venv, python.exe is a launcher that starts the real interpreter as a
+            # child; terminating only the launcher left uvicorn listening on its port.
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                capture_output=True, check=False,
+            )
+        else:
+            process.terminate()
         try:
             process.wait(timeout=10)
         except subprocess.TimeoutExpired:

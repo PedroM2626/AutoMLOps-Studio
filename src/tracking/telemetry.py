@@ -75,6 +75,17 @@ class TelemetryStore:
                 rows.append(flat)
         return pd.DataFrame(rows)
 
+    def purge_older_than(self, days: int) -> int:
+        """Delete log rows older than ``days`` days and return how many were removed."""
+        cutoff = datetime.fromtimestamp(
+            datetime.now(timezone.utc).timestamp() - days * 86400, timezone.utc
+        ).isoformat()
+        with self._lock:
+            with self._get_connection() as conn:
+                return conn.execute(
+                    "DELETE FROM inference_logs WHERE timestamp_utc < ?", (cutoff,)
+                ).rowcount
+
     def log_inference(self, payload_rows: list[dict[str, Any]], predictions: list[Any], model_version: str) -> None:
         record = (
             datetime.now(timezone.utc).isoformat(),

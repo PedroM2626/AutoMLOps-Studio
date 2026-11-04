@@ -98,12 +98,18 @@ jobs:
 
       - name: Build Windows installer
         if: matrix.os == 'windows-latest'
+        # Optional code signing; unsigned when the secrets are not set.
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npm run dist -- --win
 
       - name: Build macOS installer
         if: matrix.os == 'macos-latest'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
         run: npm run dist -- --mac
 
       - name: Build Linux installer

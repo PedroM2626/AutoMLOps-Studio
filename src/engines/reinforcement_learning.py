@@ -523,19 +523,35 @@ def get_available_rl_environments():
     if not STABLE_BASELINES_AVAILABLE:
         return []
         
-    common_envs = [
-        'CartPole-v1',
-        'MountainCar-v0',
-        'MountainCarContinuous-v0',
-        'Pendulum-v1',
-        'Acrobot-v1',
-        'LunarLander-v2',
-        'LunarLanderContinuous-v2',
-        'BipedalWalker-v3',
-        'BipedalWalkerHardcore-v3'
+    return list(BUILTIN_RL_ENVIRONMENTS) + [
+        env_id for env_id in BOX2D_RL_ENVIRONMENTS if _box2d_available()
     ]
-    
-    return common_envs
+
+
+# Gymnasium 1.x only ships the v3 LunarLander; the v2 ids raise DeprecatedEnv.
+BUILTIN_RL_ENVIRONMENTS = (
+    'CartPole-v1',
+    'MountainCar-v0',
+    'MountainCarContinuous-v0',
+    'Pendulum-v1',
+    'Acrobot-v1',
+)
+
+# These need the optional Box2D physics engine (``pip install box2d``), so they are only
+# offered when it imports.
+BOX2D_RL_ENVIRONMENTS = (
+    'LunarLander-v3',
+    'BipedalWalker-v3',
+    'BipedalWalkerHardcore-v3',
+)
+
+
+def _box2d_available():
+    try:
+        import Box2D  # noqa: F401
+        return True
+    except ImportError:
+        return False
 
 
 try:

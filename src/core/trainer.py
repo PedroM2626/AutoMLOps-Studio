@@ -89,8 +89,8 @@ class TransformersWrapper(BaseEstimator, ClassifierMixin, RegressorMixin):
                 is_vectorized = True
 
         if is_vectorized and not is_raw_text:
-            logger.warning(f"TransformersWrapper received vectorized/numeric data. "
-                           f"Transformers need raw text. Skipping fine-tuning and returning a zeroed model.")
+            logger.warning("TransformersWrapper received vectorized/numeric data. "
+                           "Transformers need raw text. Skipping fine-tuning and returning a zeroed model.")
             # Store labels for fallback prediction
             self._classes = np.unique(y) if y is not None else np.array([0, 1])
             self.model = None

@@ -1,7 +1,9 @@
 # AutoMLOps Studio — Project Documentation
 
-> Comprehensive technical reference for the AutoMLOps Studio codebase.
-> This documentation reflects the current state of the repository.
+> Comprehensive technical reference for the AutoMLOps Studio codebase (version 5.12.0).
+> Facts stated here that can be checked mechanically (versions, endpoints, environment
+> variables, test files, source modules, workflows, pinned packages, RL environments) are
+> verified by `tests/test_docs_consistency.py`, so a change that makes them stale fails CI.
 
 ---
 
@@ -16,6 +18,7 @@
    - [src/engines](#52-srcengines)
    - [src/tracking](#53-srctracking)
    - [src/deploy and src/utils](#54-srcdeploy-and-srcutils)
+   - [src/ui](#55-srcui)
 6. [Supported Tasks & Models](#6-supported-tasks--models)
 7. [Data & Storage Layout](#7-data--storage-layout)
 8. [API Reference](#8-api-reference)
@@ -34,29 +37,31 @@ vision, experiment tracking, model registry, deployment tooling, and production
 monitoring into a single desktop/web application.
 
 The project is licensed under the **MIT License** (Copyright (c) 2026 Pedro
-Morato Lahoz).
+Morato Lahoz). Release notes are in `CHANGELOG.md`.
 
 ### 1.1 Main Components
 
 | Component | File(s) | Role |
 |---|---|---|
-| **Streamlit GUI** | `app.py` (~4,900 lines) | The entire graphical application: a single-file Streamlit app with an inline dark-theme CSS design system and a sidebar navigation of **8 sections**: Overview, Data, AutoML, Reinforcement Learning, Experiments, Registry & Deploy, Monitoring, and What-If Simulator. It hosts the wizard-style AutoML pipeline, the data lake browser, drift analysis (Deepchecks with a scipy KS-test fallback), RL training UI, experiment/job dashboard, model registry, deployment actions, and telemetry-based production drift monitoring. |
-| **FastAPI serving API** | `api.py` | A lightweight model-serving service (`AutoML Model Serving API`) with health probes and an API-key-protected `/predict` endpoint. It loads the newest `.pkl` pipeline from `models/` and logs every prediction to a SQLite telemetry store. |
+| **Streamlit GUI** | `app.py`, `src/ui/` | `app.py` sets up the page, applies the theme, renders the sidebar and routes to one module per section in `src/ui/sections/`. The sidebar offers **8 sections**: Overview, Data, AutoML, Reinforcement Learning, Experiments, Registry & Deploy, Monitoring, and What-If Simulator. Together they host the wizard-style AutoML pipeline, the data lake browser, drift analysis (a KS / chi-square detector), RL training UI, experiment/job dashboard, model registry, deployment actions, and telemetry-based production drift monitoring. |
+| **FastAPI serving API** | `api.py` | A model-serving service (`AutoML Model Serving API`) with health probes, an API-key-protected `/predict` endpoint, a per-caller rate limit, request-size caps, Prometheus metrics and model listing/reload. It loads the newest `.pkl` pipeline from `models/` and logs every prediction to a SQLite telemetry store. |
 | **Engine facade** | `automl_engine.py` | A compatibility facade re-exporting `AutoMLDataProcessor`, `AutoMLTrainer` (an adapter subclass over the classical engine), `RLTrainer`, `TransformersWrapper`, `load_pipeline` / `save_pipeline`, and availability flags. Used by `api.py` and tests. |
-| **Electron desktop wrapper** | `electron-main.js`, `electron-preload.js`, `package.json` | Packages the Streamlit app as a desktop application. Spawns a headless Streamlit server as a child process and loads it in a Chromium window. |
-| **Docker stack** | `Dockerfile`, `docker-compose.yml` | Containerized deployment: a standalone image for Hugging Face Spaces (port 7860) and a 3-service compose stack (API, dashboard, MLflow UI). |
+| **Electron desktop wrapper** | `electron-main.js`, `electron-preload.js`, `error_loading.html`, `package.json` | Packages the Streamlit app as a desktop application. Spawns a headless Streamlit server as a child process and loads it in a Chromium window. |
+| **Docker stack** | `Dockerfile`, `docker-compose.yml` | Containerized deployment: a standalone image for Hugging Face Spaces (port 7860) and a 3-service compose stack (API, dashboard, MLflow UI), all with health checks. |
 | **Hugging Face Spaces** | `Dockerfile` | The Dockerfile follows the HF Spaces convention (`EXPOSE 7860`, Streamlit on port 7860) for a public demo deployment. |
 
 Supporting packages:
 
-- `src/core` — data processing, orchestration, data lake, drift detection,
-  API bundle export, and reproducible-notebook generation.
-- `src/engines` — classical AutoML, computer vision, reinforcement learning,
-  stability analysis, and PyTorch time-series models.
+- `src/core` — data processing, orchestration, data lake, drift detection and
+  scheduled drift alerts, API bundle export, and reproducible-notebook generation.
+- `src/engines` — classical AutoML (with its custom estimators, metrics and model
+  persistence helpers), computer vision, reinforcement learning, stability analysis,
+  and PyTorch time-series models.
 - `src/tracking` — background job management, MLflow tracking/registry, and
   inference telemetry.
 - `src/deploy`, `src/utils` — Hugging Face deployment, SHAP explainers,
   consumption-code generation, and the "5 Pillars of ML" model profile.
+- `src/ui` — the Streamlit theme, sidebar, shared widgets and the section modules.
 - `debug_manager.py` — a manual debug script that submits a dummy
   classification job to `TrainingJobManager` and prints a JSON summary.
 
@@ -66,9 +71,9 @@ Supporting packages:
 
 ### 2.1 High-Level Flow
 
-1. The **Streamlit GUI** (`app.py`) collects user configuration (task type,
-   dataset, hyperparameter search settings, ensemble options, etc.) through its
-   wizard-style interface.
+1. The **Streamlit GUI** (`app.py` and `src/ui/`) collects user configuration (task
+   type, dataset, hyperparameter search settings, ensemble options, etc.) through
+   its wizard-style interface.
 2. Training jobs are submitted to the **`TrainingJobManager`**
    (`src/tracking/manager.py`), which launches each job as an isolated
    **multiprocessing `spawn` worker** subprocess with dedicated log/status
@@ -85,15 +90,16 @@ Supporting packages:
    `api.py` from `models/`.
 7. In production, `api.py` records every prediction into the
    **`TelemetryStore`** (SQLite, WAL mode). The GUI's Monitoring section reads
-   this telemetry to perform **drift monitoring** of incoming inference data.
+   this telemetry to perform **drift monitoring** of incoming inference data, and
+   `python -m src.core.drift_monitor` does the same on a schedule and raises alerts.
 
 ### 2.2 Diagram
 
 ```
                           ┌───────────────────────────────────────────────┐
                           │                Streamlit GUI                  │
-                          │  app.py (8 sections: Overview, Data, AutoML,  │
-                          │  RL, Experiments, Registry & Deploy,          │
+                          │  app.py → src/ui (8 sections: Overview, Data, │
+                          │  AutoML, RL, Experiments, Registry & Deploy,  │
                           │  Monitoring, What-If Simulator)               │
                           └───────┬───────────────────────────▲───────────┘
                                   │ submit / pause / cancel   │ status & logs
@@ -106,12 +112,12 @@ Supporting packages:
                                   │ multiprocessing (spawn)   │
                 ┌─────────────────┼─────────────────┐         │
                 ▼                 ▼                 ▼         │
-        ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  │
-        │ AutoMLTrainer│  │CVAutoMLTrainer│ │  RLTrainer / │  │
-        │ (classical)  │  │  (vision)    │  │OfflineRLTrainer│ │
-        └──────┬───────┘  └──────┬───────┘  └──────┬───────┘  │
-               │                 │                 │          │
-               ▼                 ▼                 ▼          │
+        ┌──────────────┐  ┌───────────────┐  ┌────────────────┐│
+        │ AutoMLTrainer│  │CVAutoMLTrainer│  │ RLTrainer /    ││
+        │ (classical)  │  │  (vision)     │  │OfflineRLTrainer││
+        └──────┬───────┘  └──────┬────────┘  └──────┬─────────┘│
+               │                 │                  │          │
+               ▼                 ▼                  ▼          │
         ┌──────────────────────────────────────────────┐      │
         │              MLflow Tracking                 │      │
         │  sqlite:///mlflow.db  +  mlruns/ artifacts   │      │
@@ -131,11 +137,12 @@ Supporting packages:
         └──────────────┬────────────────┘
                        │ each prediction
                        ▼
-        ┌───────────────────────────────┐
-        │ TelemetryStore (SQLite WAL)   │
-        │ data_lake/monitoring/         │
-        │ telemetry.db (inference_logs) │──► drift monitoring in GUI
-        └───────────────────────────────┘
+        ┌───────────────────────────────┐   ┌──────────────────────────┐
+        │ TelemetryStore (SQLite WAL)   │──►│ drift_monitor (cron/CI): │
+        │ data_lake/monitoring/         │   │ alerts.jsonl + webhook   │
+        │ telemetry.db (inference_logs) │   └──────────────────────────┘
+        └───────────────┬───────────────┘
+                        └──► drift monitoring in the GUI
 ```
 
 ### 2.3 Key Design Decisions
@@ -150,7 +157,10 @@ Supporting packages:
   to a remote repository.
 - **Telemetry loop for monitoring**: rather than an external monitoring
   stack, prediction telemetry is written to SQLite by `api.py` and analyzed
-  directly by the GUI's Monitoring section.
+  directly by the GUI's Monitoring section and by the scheduled drift check.
+- **Section modules over one script**: each GUI section is a `render()`
+  function in its own module; shared imports and cached data fetchers live in
+  `src/ui/common.py`, which section modules star-import.
 
 ---
 
@@ -158,12 +168,14 @@ Supporting packages:
 
 ### 3.1 Requirements
 
-- **Python 3.13** (the Dockerfile base image is `python:3.13-slim` and CI
-  runs on Python 3.13). Note: the devcontainer uses a Python **3.11** image.
-- Node.js 20 is only required if you build the Electron desktop app.
-- Dependencies are fully pinned in `requirements.txt` (a frozen list of
-  ~240 packages plus 2 unpinned packages, `nbformat` and `featuretools`).
-  Notable pinned versions:
+- **Python 3.13** (the Dockerfile base image is `python:3.13-slim`, CI runs on
+  Python 3.13, and the devcontainer uses a Python 3.13 image).
+- Node.js 22 is only required if you build the Electron desktop app (the build
+  workflows use it).
+- `requirements.txt` is the frozen, fully-tested lock (a list of ~240 pinned
+  packages) that CI, Docker and the desktop app install. `pyproject.toml` lists
+  only the direct dependencies as compatible ranges, with extras for lighter
+  installs (see 3.2). Notable pinned versions:
 
 | Package | Version |
 |---|---|
@@ -178,12 +190,11 @@ Supporting packages:
 | catboost | 1.2.8 |
 | torch | 2.9.1 |
 | torchvision | 0.24.1 |
-| transformers | 4.57.0 |
+| transformers | 4.57.1 |
 | stable_baselines3 | 2.7.0 |
 | gymnasium | 1.2.3 |
 | d3rlpy | 2.3.0 |
 | shap | 0.50.0 |
-| deepchecks | 0.19.1 |
 | pytest | 8.3.4 |
 
 ### 3.2 Install Steps
@@ -204,6 +215,17 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
+Lighter alternatives, using the extras in `pyproject.toml`:
+
+| Command | Adds |
+|---|---|
+| `pip install -e .` | core (tabular AutoML, MLflow, Streamlit, FastAPI) |
+| `pip install -e ".[vision]"` | torch, torchvision, pillow (vision engine and LSTM/TCN forecasters) |
+| `pip install -e ".[nlp]"` | torch, transformers, sentence-transformers |
+| `pip install -e ".[rl]"` | gymnasium, stable-baselines3, d3rlpy, pygame, torch |
+| `pip install -e ".[box2d]"` | Box2D, which enables LunarLander and BipedalWalker (needs a C++ toolchain and SWIG where no wheel exists) |
+| `pip install -e ".[dev]"` | pytest, pytest-mock, pytest-cov, httpx, ruff |
+
 ### 3.3 Environment Configuration (`.env`)
 
 Copy the example file and fill in the values:
@@ -214,14 +236,20 @@ cp .env.example .env      # Windows (PowerShell): Copy-Item .env.example .env
 
 | Variable | Required | Description |
 |---|---|---|
-| `API_SECRET_KEY` | **Required by `api.py`** | Shared secret for the serving API. The FastAPI app raises a startup error if it is missing, and `/predict` validates the `x-api-key` header against it. |
+| `API_SECRET_KEY` | **Required by `api.py`** | Shared secret for the serving API. The FastAPI app raises a startup error if it is missing, and protected routes validate the `x-api-key` header against it. |
 | `MLFLOW_TRACKING_URI` | Optional | Defaults to `sqlite:///mlflow.db` when unset. |
 | `MLFLOW_TRACKING_USERNAME` | Optional | DagsHub username for remote MLflow tracking. |
 | `MLFLOW_TRACKING_PASSWORD` | Optional | DagsHub token/password for remote MLflow tracking. |
-| `LOG_LEVEL` | Unsupported | Removed from `.env.example`; not read anywhere in the code. |
-| `MODEL_REGISTRY_PATH` | Unsupported | Removed from `.env.example`; the registry path is hardcoded to `models/`. |
-| `DATA_LAKE_PATH` | Unsupported | Removed from `.env.example`; the data lake path is hardcoded to `./data_lake`. |
+| `API_MAX_ROWS` | Optional | Most rows accepted by one `/predict` call (default 1000; more returns `413`). |
+| `API_MAX_BODY_BYTES` | Optional | Largest request body accepted (default 5000000; more returns `413`). |
+| `API_RATE_LIMIT_PER_MINUTE` | Optional | `/predict` calls allowed per caller address per minute (default 120; beyond that `429` with a `Retry-After` header). |
+| `TELEMETRY_RETENTION_DAYS` | Optional | Telemetry rows older than this many days are deleted when the API starts (default 90). |
+| `DRIFT_ALERT_WEBHOOK` | Optional | URL that `python -m src.core.drift_monitor` POSTs drift alerts to. |
+| `LOG_LEVEL` | Unsupported | Not read anywhere in the code. |
+| `MODEL_REGISTRY_PATH` | Unsupported | Not read; the registry path is hardcoded to `models/`. |
+| `DATA_LAKE_PATH` | Unsupported | Not read; the data lake path is hardcoded to `./data_lake`. |
 | `IS_ELECTRON_APP` | Automatic | Set automatically by `electron-main.js`; do not set manually. |
+| `AUTOMLOPS_PYTHON` | Optional (desktop) | Path of the Python interpreter the desktop app should use. |
 
 ### 3.4 Streamlit Configuration
 
@@ -233,9 +261,9 @@ cp .env.example .env      # Windows (PowerShell): Copy-Item .env.example .env
 ### 3.5 Devcontainer
 
 `.devcontainer/devcontainer.json` provides a GitHub Codespaces /
-VS Code devcontainer based on a **Python 3.11** (bookworm) image. It installs
-`requirements.txt` and starts Streamlit on port 8501 with
-`--server.enableCORS false --server.enableXsrfProtection false`.
+VS Code devcontainer based on a **Python 3.13** (bookworm) image. It installs
+`requirements.txt` and starts Streamlit on port 8501 with Streamlit's default
+CORS and XSRF protection left on.
 
 ---
 
@@ -261,9 +289,9 @@ uvicorn api:app --host 0.0.0.0 --port 8000
 ```
 
 Open **http://localhost:8000/docs** for the interactive OpenAPI docs.
-Authentication for `POST /predict` uses the `x-api-key` header compared
-against `API_SECRET_KEY`. See [Section 8](#8-api-reference) for the full
-endpoint reference and a curl example.
+Authentication uses the `x-api-key` header compared (in constant time) against
+`API_SECRET_KEY`. See [Section 8](#8-api-reference) for the full endpoint
+reference and curl examples.
 
 ### 4.3 MLflow UI
 
@@ -279,16 +307,19 @@ Open **http://localhost:5000**.
 ### 4.4 Docker Compose Stack
 
 `docker-compose.yml` defines three services, all mounting the repository at
-`/app`, using `env_file: .env`, and restarting unless stopped:
+`/app`, restarting unless stopped, and exposing a health check (except `mlflow`).
+The `api` and `dashboard` services read `.env` through an optional `env_file`
+entry (`required: false`), so a fresh clone without `.env` still starts the
+containers; the `api` service then exits because `API_SECRET_KEY` is missing.
 
 | Service | Command / Image | Container port | Host port |
 |---|---|---|---|
-| `api` | `uvicorn api:app --host 0.0.0.0 --port 8000` | 8000 | **8000** |
-| `dashboard` | Streamlit (`app.py`), depends on `api` | 8501 | **8501** |
+| `api` | `uvicorn api:app --host 0.0.0.0 --port 8000` (health: `/health/live`) | 8000 | **8000** |
+| `dashboard` | Streamlit (`app.py`), depends on `api` (health: `/_stcore/health`) | 8501 | **8501** |
 | `mlflow` | builds this repo's image so client and UI share one mlflow version, `mlflow ui --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:////app/mlflow.db --default-artifact-root /app/mlruns` | 5000 | **5000** |
 
 ```bash
-# Ensure .env exists (the api service fails without API_SECRET_KEY)
+# Create .env first (the api service fails without API_SECRET_KEY)
 docker compose up --build
 ```
 
@@ -309,15 +340,20 @@ npm start       # run the desktop app (electron .)
 npm run dist    # build distributable packages (electron-builder, --publish never)
 ```
 
-How it works: `electron-main.js` spawns
-`python -m streamlit run app.py --server.port 8501 --server.headless true`
-(preferring `venv/Scripts/python.exe` when present), waits for the server
-with up to 20 retries, loads `http://127.0.0.1:8501` in a BrowserWindow
-(falling back to `error_loading.html`), sets `IS_ELECTRON_APP=true`, and
-kills the Python process on quit. `electron-preload.js` exposes
+How it works: `electron-main.js` picks a free port (8501 when available,
+otherwise an OS-assigned one) and resolves the Python interpreter in this order:
+the `AUTOMLOPS_PYTHON` environment variable, `venv/Scripts/python.exe` (or
+`venv/bin/python`) next to the app, then the system `python` / `python3`. It first
+checks that the interpreter can `import streamlit`; if not, the window shows
+`error_loading.html` with the reason. Otherwise it spawns
+`python -m streamlit run app.py --server.headless true` on that port, loads
+`http://127.0.0.1:<port>` in a BrowserWindow (retrying up to 20 times, then
+falling back to the error page), sets `IS_ELECTRON_APP=true`, and kills the Python
+process on quit. `electron-preload.js` exposes
 `window.electronAPI = { isDesktop: true, platform }` via contextBridge.
 
-Build targets per platform (configured in `package.json`, `asar: false`):
+Build targets per platform (configured in `package.json`, `asar: false`, icon
+`assets/icon.png`):
 
 | Platform | Target |
 |---|---|
@@ -325,9 +361,23 @@ Build targets per platform (configured in `package.json`, `asar: false`):
 | Linux | `AppImage` |
 | macOS | `dmg` |
 
-Note: the build references `assets/**` and `assets/icon.png`; the icon path
-is guarded by an `existsSync` check, and the `assets/` directory is not
-present in the repository. No code signing is configured.
+The installers contain the Electron shell and the app source, **not Python**: the
+target machine needs Python 3.13 with `requirements.txt` installed.
+
+Code signing is optional and off by default. To sign, add the repository
+secrets `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` (a base64 `.pfx` and its
+password) and/or `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD`; `electron-builder`
+picks them up in both `build-electron.yml` and `release.yml`. Without them the
+installers are built unsigned (Windows SmartScreen and macOS Gatekeeper will warn).
+
+### 4.7 Scheduled drift check
+
+```bash
+python -m src.core.drift_monitor --dataset my_training_data --since-days 7
+```
+
+See [`drift_monitor.py`](#51-srccore) for details. Schedule it with cron,
+Windows Task Scheduler or a CI schedule and act on the exit code.
 
 ---
 
@@ -349,17 +399,15 @@ present in the repository. No code signing is configured.
   `minmax`, `robust`, `maxabs`, `quantile`, `power` — see
   `build_scaler()`), OneHot/Ordinal encoders with selectable encoding
   mode and cardinality threshold, selectable imputation strategy,
-  optional Winsorization (`Winsorizer`); Deepchecks data-integrity HTML
-  report; temporal feature engineering (hour, day-of-week, etc., plus
-  lags and rolling mean/std — including lags derived from encoded
-  categorical targets for Forecast/TS Classification); **TS Clustering
-  windowing** (`_apply_ts_windows`: sliding-window summary features);
-  configurable **NLP text vectorization** (`nlp_config`: TF-IDF,
+  optional Winsorization (`Winsorizer`); temporal feature engineering (hour,
+  day-of-week, etc., plus lags and rolling mean/std — including lags derived
+  from encoded categorical targets for Forecast/TS Classification); **TS
+  Clustering windowing** (`_apply_ts_windows`: sliding-window summary
+  features); configurable **NLP text vectorization** (`nlp_config`: TF-IDF,
   Bag-of-Words counts, binary Bag-of-Words, feature hashing, contextual
   embeddings, or raw passthrough; cleaning modes standard / god_mode /
   none; n-gram range, vocabulary cap, stop words); semi-supervised
-  label handling
-  (`-1` / NaN treated as unlabeled); optional featuretools DFS.
+  label handling (`-1` / NaN treated as unlabeled); optional featuretools DFS.
 
 #### `trainer.py` — `TransformersWrapper`
 
@@ -394,16 +442,33 @@ present in the repository. No code signing is configured.
 
 - **Purpose:** statistical drift detection.
 - **API:** `DriftDetector.detect_drift(reference_data, current_data, threshold=0.05)`
-  — KS test for numeric columns, chi-squared for categorical columns.
-- **Note:** currently consumed only by tests; the GUI drift tabs implement
-  their own inline KS logic plus Deepchecks.
+  — KS test for numeric columns, chi-squared for categorical columns
+  (categoricals with more than 50 levels are reported as not tested).
+- **Consumers:** the Data page drift tab, the Monitoring page drift matrix, and
+  `drift_monitor.py`.
+
+#### `drift_monitor.py` — scheduled drift alerts
+
+- **Purpose:** compare serving telemetry with a Data Lake baseline outside the GUI.
+- **CLI:** `python -m src.core.drift_monitor --dataset NAME [--version V]
+  [--since-days 7] [--threshold 0.05] [--min-rows 30] [--webhook URL]`.
+- **Behaviour:** loads the newest (or given) dataset version as the baseline and the
+  telemetry of the last N days, drops the `__timestamp` / `__model_version` /
+  `__prediction` metadata columns, and runs `DriftDetector` on the shared columns.
+- **Exit codes:** `0` no drift, `2` drift detected, `3` not enough comparable
+  telemetry (fewer than `--min-rows` rows, no shared columns, or no baseline).
+- **Alerts:** on drift, a JSON line (time, threshold, rows compared, drifted features
+  and their statistics) is appended to `data_lake/monitoring/alerts.jsonl` and, when
+  `--webhook` or `DRIFT_ALERT_WEBHOOK` is set, POSTed to that URL.
+- **API:** `check_drift(baseline, telemetry, threshold, min_rows)` and
+  `record_alert(summary, log_path, webhook)`.
 
 #### `api_exporter.py` — `export_model_api`
 
 - **Purpose:** standalone API bundle export.
 - **API:** `export_model_api(model_name, version) -> zip path`. Pulls a
   registered model from MLflow and bundles a self-contained FastAPI app,
-  a requirements file, and a Dockerfile (`python:3.10-slim`, port 8000)
+  a requirements file, and a Dockerfile (`python:3.13-slim`, port 8000)
   into a zip archive. Wired into the Registry & Deploy section of the GUI.
 
 #### `notebook_generator.py` — `WhiteboxNotebookGenerator`
@@ -419,7 +484,8 @@ present in the repository. No code signing is configured.
 
 #### `classical.py` — `AutoMLTrainer`
 
-The core AutoML engine (~3,300 lines).
+The core AutoML engine (about 3,500 lines after the estimators, metrics and
+persistence helpers were moved out).
 
 - **Constructor:** `AutoMLTrainer(task_type, preset, ensemble_config,
   use_ensemble, use_deep_learning, ensemble_mode, n_jobs, data_type,
@@ -434,6 +500,9 @@ The core AutoML engine (~3,300 lines).
 - **Additional API:** `get_technical_explanation()`,
   `save_pipeline()` / `load_pipeline()` (joblib), SHAP plots via
   `ModelExplainer`.
+- **Re-exports:** `classical.py` re-imports everything that now lives in
+  `estimators.py`, `metrics.py` and `model_info.py`, so existing imports
+  (and previously pickled pipelines) keep working.
 
 Task types: `classification`, `regression`, `forecast` (including `lstm`
 and `tcn` via `PyTorchTimeSeriesRegressor`), `survival_analysis`
@@ -446,6 +515,26 @@ and `tcn` via `PyTorchTimeSeriesRegressor`), `survival_analysis`
 support/confidence/lift), and `dimensionality_reduction`.
 See [Section 6](#6-supported-tasks--models) for the consolidated model list.
 
+#### `estimators.py` — custom sklearn-compatible estimators
+
+`AssociationRuleMiner`; the outlier detectors `StatisticalZScoreDetector`,
+`ModifiedZScoreDetector`, `MahalanobisDetector`, `HBOSDetector`,
+`KNNOutlierDetector`, `PCAResidualDetector` and `RollingResidualDetector`; the
+density models `DensityKDEWrapper`, `DensityGMMWrapper` and `DensityHistogram`;
+`SurvivalTimeRegressor`, `SLearner`, `TLearner`; `QuantileBundleRegressor`
+(lower / median / upper quantile fits with split-conformal widening); and
+`ConstrainedLDA`.
+
+#### `metrics.py`
+
+`calculate_c_index` (survival concordance) and `calculate_qini_score`
+(normalised Qini area for uplift).
+
+#### `model_info.py`
+
+`get_technical_explanation`, `export_model_to_onnx`, and the joblib
+`save_pipeline` / `load_pipeline` pair.
+
 #### `vision.py` — `CVAutoMLTrainer`
 
 - **Constructor:** `CVAutoMLTrainer(task_type='image_classification',
@@ -453,12 +542,16 @@ See [Section 6](#6-supported-tasks--models) for the consolidated model list.
 - **Tasks:** `image_classification`, `image_multi_label`
   (`MultiLabelImageDataset` + `label_csv`), `image_segmentation`
   (DeepLabV3-ResNet50 + `mask_dir`), `image_anomaly_detection` (routed through the
-  classification branch). `object_detection` (Faster R-CNN) and `pose_estimation`
-  (Keypoint R-CNN) are still constructible but **raise `NotImplementedError` when
-  trained** - they previously looped over epochs writing zero metrics - so the Vision
-  Studio does not offer them.
+  classification branch), `object_detection` (Faster R-CNN ResNet50-FPN) and
+  `pose_estimation` (Keypoint R-CNN). Detection and pose read a COCO JSON
+  (`annotation_file`, discovered under the data directory when omitted) through
+  `CocoDetectionDataset`; pose additionally requires keypoint annotations.
+- **Metrics:** classification tasks report accuracy / loss; detection and pose use
+  `score_detections`, which does greedy IoU-0.5 matching and reports precision,
+  recall and F1 (and PCK for pose) — a scalar mAP would need `pycocotools`.
+  `draw_detections` renders predictions on an image.
 - **Backbones:** resnet18, resnet50, mobilenet_v2, efficientnet_b0,
-  densenet121, vgg16.
+  densenet121, vgg16 (classification tasks).
 - **Options:** augmentation config; optimizers adam / sgd / rmsprop.
 - **Helper:** `get_cv_explanation()`.
 
@@ -474,11 +567,13 @@ See [Section 6](#6-supported-tasks--models) for the consolidated model list.
   capture into the DataLake as `rl_trajectories_<env>`.
 - **`OfflineRLTrainer`:** offline RL via d3rlpy.
 - **`compare_agents()`:** agent comparison utility.
-- **`get_available_rl_environments()`:** 9 built-in Gymnasium environments —
-  CartPole-v1, MountainCar-v0, MountainCarContinuous-v0, Pendulum-v1,
-  Acrobot-v1, LunarLander-v2, LunarLanderContinuous-v2, BipedalWalker-v3,
-  BipedalWalkerHardcore-v3. Custom environments can be uploaded through the
-  GUI (stored under `tmp/`).
+- **`get_available_rl_environments()`:** the built-in environments are
+  CartPole-v1, MountainCar-v0, MountainCarContinuous-v0, Pendulum-v1 and
+  Acrobot-v1 (`BUILTIN_RL_ENVIRONMENTS`). LunarLander-v3, BipedalWalker-v3 and
+  BipedalWalkerHardcore-v3 (`BOX2D_RL_ENVIRONMENTS`) are listed only when the
+  optional Box2D engine imports (`pip install box2d`). Gymnasium 1.x removed the
+  `-v2` LunarLander ids, so those are not offered. Custom environments can be
+  uploaded through the GUI (stored under `tmp/`).
 
 #### `stability.py` — `StabilityAnalyzer`
 
@@ -536,7 +631,10 @@ avoid Windows spawn pickling issues.
 - **Storage:** SQLite in WAL mode; table `inference_logs` with columns
   `timestamp_utc`, `model_version`, `row_count`, `request_json`,
   `predictions_json`.
-- **Writer:** `api.py` logs every `/predict` call via `log_inference`.
+- **Methods:** `log_inference` (written by `api.py` on every `/predict`),
+  `to_dataframe(since_days)` (one row per payload row, with `__timestamp`,
+  `__model_version`, `__prediction`), and `purge_older_than(days)` (retention;
+  called by the API at startup).
 
 ### 5.4 `src/deploy` and `src/utils`
 
@@ -556,6 +654,8 @@ SHAP-based model explanations, used by `classical.py` to produce SHAP plots.
 - `get_consumption_code()` / `get_cv_consumption_code()`: generate
   ready-to-use model consumption snippets (embedded into MLflow artifacts).
 - `generate_model_card()`: model card generation.
+- `mask_tracking_uri()` and `safe_upload_filename()`: credential masking and the
+  upload filename guard.
 - Embeds the default tracking URI
   `MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")`
   into generated code.
@@ -564,6 +664,25 @@ SHAP-based model explanations, used by `classical.py` to produce SHAP plots.
 
 `get_model_pillars_profile(model_name, task_type, params)` implements the
 "5 Pillars of ML" profile used by the whitebox notebook generator and tests.
+
+### 5.5 `src/ui`
+
+| Module | Role |
+|---|---|
+| `common.py` | Shared imports (engines, tracking, Streamlit, pandas, plotly, …), the `st.cache_data` fetchers for runs, models, datasets and run details, and the shared `datalake`. Every UI module star-imports it. |
+| `theme.py` | `apply_theme()` injects the dark design system CSS. |
+| `sidebar.py` | `render_sidebar()`: section picker, system counters, active dataset, DagsHub connection, tracking URI. Shows the version from `src.__version__`. |
+| `components.py` | Wizard header and progress widgets, colored training logs, `prepare_multi_dataset`. |
+| `sections/overview.py` | Overview dashboard. |
+| `sections/data.py` | Data upload and catalog, data preview, drift analysis between two dataset versions. |
+| `sections/automl.py` | The wizard-style AutoML pipeline for tabular and vision tasks (the largest module). |
+| `sections/reinforcement_learning.py` | Online RL, offline RL and trajectory visualisation. |
+| `sections/experiments.py` | Job dashboard, live logs and historic MLflow runs. |
+| `sections/registry.py` | Model registry, inference playground, Hugging Face deploy and API bundle export. |
+| `sections/monitoring.py` | Telemetry drift matrix and model robustness / stability analysis. |
+| `sections/whatif.py` | What-If simulator with live predictions and local SHAP explanations. |
+
+Each `sections/*.py` exposes `render()`; `app.py` maps the selected sidebar label to it.
 
 ---
 
@@ -590,11 +709,11 @@ engine) and the specialized engines:
 | `ranking` | classical | ranking-aware training | — |
 | `association_rules` | classical | custom pairwise `AssociationRuleMiner` (support / confidence / lift) — **not** Apriori/FP-Growth | — |
 | `dimensionality_reduction` | classical | pca, truncated_svd, lda (`ConstrainedLDA`, clamped to `min(n_features, n_classes - 1)`), nca, pls | `supervised_separability` (silhouette in the projected space, the only score all five share) plus `explained_variance` where the reducer reports it. A label target is required so the supervised reducers stay trainable |
-| `image_classification` | vision | backbone CNNs (resnet18/50, mobilenet_v2, efficientnet_b0, densenet121, vgg16) | — |
-| `image_multi_label` | vision | backbone CNNs with `MultiLabelImageDataset` | — |
-| `image_segmentation` | vision | DeepLabV3-ResNet50 | — |
-| `object_detection` | vision | Faster R-CNN ResNet50-FPN - model only, training raises `NotImplementedError` | — |
-| `pose_estimation` | vision | Keypoint R-CNN - model only, training raises `NotImplementedError` | — |
+| `image_classification` | vision | backbone CNNs (resnet18/50, mobilenet_v2, efficientnet_b0, densenet121, vgg16) | `val_acc`, `val_loss` |
+| `image_multi_label` | vision | backbone CNNs with `MultiLabelImageDataset` | `val_acc`, `val_loss` |
+| `image_segmentation` | vision | DeepLabV3-ResNet50 | `val_score`, `val_loss` |
+| `object_detection` | vision | Faster R-CNN ResNet50-FPN trained from a COCO JSON | precision / recall / F1 at IoU 0.5 (`val_acc` carries the F1) |
+| `pose_estimation` | vision | Keypoint R-CNN trained from a COCO keypoints JSON | PCK (`val_acc` carries it), plus precision / recall / F1 at IoU 0.5 |
 | Reinforcement learning | RL engine | PPO, DQN, A2C, SAC, TD3 (online, stable-baselines3); d3rlpy algorithms (offline) | episode reward metrics |
 
 - **Prediction intervals:** `quantile_hgb` (HistGradientBoosting, `loss='quantile'`) and
@@ -656,36 +775,46 @@ Additional cross-cutting capabilities:
 
 ## 7. Data & Storage Layout
 
+All runtime folders below are git-ignored and created on first use.
+
 | Path | Written by | Content |
 |---|---|---|
 | `data_lake/<dataset>/v_YYYYMMDD_HHMMSS.<ext>` | `DataLake.save_raw_file` / `save_dataframe` via the GUI upload UI | Versioned user datasets |
 | `data_lake/rl_trajectories_<env>/` | `StreamlitRLCallback` (training end) | Saved RL trajectories (CSV) |
 | `data_lake/monitoring/telemetry.db` | `TelemetryStore` (api.py `/predict`) | SQLite inference logs (WAL mode) |
-| `data_lake/uploads/*.csv` | Legacy artifacts | Hash-prefixed files not producible by current code (stale demo data) |
-| `data_lake/processed_train/`, `data_lake/processed_validation/` | Legacy artifacts | Datasets from a prior pipeline version |
+| `data_lake/monitoring/alerts.jsonl` | `drift_monitor.py` | One JSON line per drift alert |
 | `mlruns/` + `mlflow.db` | MLflow (tracking URI `sqlite:///mlflow.db`, artifact root `mlruns/`) | Experiment metadata and artifacts; RL runs include `rl_config.json` / `rl_config.yaml` |
 | `models/` | RL orchestrator saves `models/rl/rl_agent_{env}_{algo}`; `api.py` reads the **newest `*.pkl`** via `load_pipeline` (joblib) | Deployable model artifacts (empty in a fresh checkout) |
 | `tmp/best_model`, `tmp/checkpoints` | RL callbacks (EvalCallback / CheckpointCallback) | RL checkpoints |
 | `tmp/eval_logs/evaluations.npz` | RL evaluation logging | Evaluation curves |
 | `tmp/<custom_env>.py` | GUI custom Gymnasium environment upload | User-defined RL environments |
-| `catboost_info/` | CatBoost training side-effect | Training logs (candidate for gitignore) |
 | `automl_candidate_pipeline_*.ipynb` | `WhiteboxNotebookGenerator` (CWD), then logged to MLflow | Reproducible winning-pipeline notebooks |
+| `.runtime_logs/` | Streamlit / desktop runtime | Local log output |
+
+Training no longer drops `catboost_info/` or `report_error_*.txt` files into the
+working directory: CatBoost is created with `allow_writing_files=False` and report
+failures go to the Python log.
 
 ---
 
 ## 8. API Reference
 
 The serving API is defined in `api.py` as
-`app = FastAPI(title="AutoML Model Serving API")`.
+`app = FastAPI(title="AutoML Model Serving API", lifespan=lifespan)`.
 
-**Authentication:** `POST /predict` requires the header `x-api-key` whose
-value must equal the `API_SECRET_KEY` environment variable. Wrong keys
-return `403 Invalid API Key`; if the server has no key configured, requests
-receive `503`.
+**Authentication:** every route except `/`, `/health/live` and `/health/ready`
+requires the header `x-api-key`, compared in constant time with the
+`API_SECRET_KEY` environment variable. A missing header returns `422`, a wrong
+key `403 Invalid API Key`, and a server without a configured key `503`.
 
 **Model loading:** at startup (and lazily on first `/predict`), the newest
 `.pkl` file in `models/` is loaded via `load_pipeline` into a processor +
-model pair.
+model pair. `POST /models/reload` switches to another file without restarting.
+
+**Limits:** `/predict` accepts at most `API_MAX_ROWS` rows (`413`), bodies larger than
+`API_MAX_BODY_BYTES` are refused before parsing (`413`), and each caller address may
+make `API_RATE_LIMIT_PER_MINUTE` calls per minute (`429` with `Retry-After`). The
+limiter is in memory, so with several workers the limit applies per process.
 
 ### Endpoints
 
@@ -694,7 +823,10 @@ model pair.
 | `GET` | `/` | none | Returns `{"status": "online", "model_loaded": <bool>}` |
 | `GET` | `/health/live` | none | Liveness probe; returns `{"status": "alive"}` |
 | `GET` | `/health/ready` | none | Readiness probe; `200` with model name when the API key is configured and a model is loaded, otherwise `503` with a detail object (`has_api_key`, `model_loaded`) |
-| `POST` | `/predict` | `x-api-key` header | Accepts `{"data": [ {row}, ... ]}`, transforms rows through the processor, predicts, inverse-transforms classifier labels when available, logs the call to telemetry, and returns `{"predictions": [...]}`. Returns `400` if no model is available, `500` on processing errors. |
+| `POST` | `/predict` | `x-api-key` header | Accepts `{"data": [ {row}, ... ]}`, transforms rows through the processor, predicts, inverse-transforms classifier labels when available, logs the call to telemetry, and returns `{"predictions": [...]}`. Errors: `400` for an empty payload or malformed rows, `413` too many rows or too large, `429` rate limited, `503` when no model is available, `500` (generic message; details go to the server log) on unexpected failures. |
+| `GET` | `/metrics` | `x-api-key` header | Prometheus text format: `automlops_api_requests_total{route,status}`, `automlops_api_request_seconds` (histogram per route), `automlops_api_predicted_rows_total`, `automlops_api_model_loaded`. |
+| `GET` | `/models` | `x-api-key` header | `{"active": <file or null>, "available": [<.pkl files, newest first>]}` |
+| `POST` | `/models/reload` | `x-api-key` header | Query parameter `model` (a `.pkl` file name from `/models`); without it, loads the newest. `400` for a name containing a path, `404` when nothing matches. |
 
 ### Example: scoring a prediction
 
@@ -719,20 +851,33 @@ Rows must match the columns the winning pipeline was trained on (the
 processor expects raw, pre-transformation features, including the target
 column layout used at training time).
 
+### Example: reading metrics
+
+```bash
+curl -H "x-api-key: $API_SECRET_KEY" http://localhost:8000/metrics
+```
+
+`/metrics` is protected like `/predict`. Prometheus cannot send a custom `x-api-key`
+header natively, so scrape through a reverse proxy that adds it, or from a small
+sidecar script.
+
 ---
 
 ## 9. Testing
 
-There is no pytest configuration file (no `pytest.ini` / `pyproject.toml` /
-`setup.cfg`). Run the suite with:
+Test configuration lives in `pyproject.toml` (`[tool.pytest.ini_options]`,
+`[tool.coverage.run]`). Run the suite with:
 
 ```bash
-pytest -q tests/
+pytest                                   # whole suite
+pytest --cov --cov-report=term-missing   # with coverage (pytest-cov)
+ruff check .                             # correctness lint, same as the CI lint job
 ```
 
 `tests/conftest.py` provides an autouse fixture that redirects MLflow to a
 temporary `file:///` store for every test, keeping the real
-`sqlite:///mlflow.db` untouched.
+`sqlite:///mlflow.db` untouched. Tests that import the API need
+`API_SECRET_KEY` (the API tests set it themselves).
 
 ### Test coverage by file
 
@@ -741,19 +886,30 @@ temporary `file:///` store for every test, keeping the real
 | `test_core.py` | processor, AutoMLTrainer classification/regression, DriftDetector, save/load_pipeline |
 | `test_classical.py` | classical model zoo, supervised dimensionality reduction |
 | `test_model_pillars.py` | 5-pillars profile, model card, GLM Poisson/Gamma, survival, uplift |
+| `test_new_tasks.py` | forecast classification, time-series clustering, density estimation, extended anomaly detectors |
+| `test_task_type_regressions.py` | train() + evaluate() per task type, band calibration, search-space keys |
 | `test_pytorch_forecast.py` | LSTM/TCN regressors |
 | `test_rl.py` | RLTrainer init/train/save/load/evaluate, environments, wrappers |
 | `test_orchestrator.py` | classical submission + RL training via orchestrator |
+| `test_job_manager.py` | TrainingJobManager lifecycle |
 | `test_api.py` | `/health/live`, API-key enforcement, predict + SQLite telemetry |
+| `test_api_hardening.py` | row and body caps, rate limit, `/metrics`, `/models` and reload (path traversal), error text not leaked, telemetry purge |
+| `test_serving_export.py` | API bundle export (zip, generated code, unsafe references), the local service launcher, ONNX export |
 | `test_data_lake.py` | save/load/delete + path-traversal rejection |
 | `test_drift.py` | numeric/categorical drift signals, high-cardinality skip, threshold |
+| `test_drift_monitor.py` | scheduled drift check: shifted vs stable feeds, minimum rows, alert log and webhook |
 | `test_mlflow_tracking.py` | `register_model_from_run` artifact resolution |
-| `test_task_type_regressions.py` | train() + evaluate() per task type, band calibration, search-space keys |
 | `test_stability_integration.py` | StabilityAnalyzer |
+| `test_explainers.py` | SHAP explainer branches and value shapes |
 | `test_card.py` | model card generation |
-| `test_streamlit_gui.py` | app imports / initialization |
+| `test_notebook_generation.py` | whitebox notebook cells are valid Python and the notebook runs end to end |
+| `test_vision_contract.py` | vision input guards, orchestrator errors, UI offers every trainable task, backbone registry, detection re-heading |
+| `test_vision_detection.py` | COCO dataset loading (ids, boxes, keypoints), collate, detection scoring and training |
+| `test_streamlit_gui.py` | app imports / initialization through Streamlit's `AppTest` |
+| `test_streamlit_sections.py` | every one of the 8 sections renders on a fresh session through `AppTest`; the router and the sidebar offer the same labels |
 | `test_reflex_services.py` | asserts the legacy Reflex module is gone |
 | `test_interface_simulation_unified.py` | unittest-based unified interface simulation |
+| `test_docs_consistency.py` | versions, Python version, pinned packages, test/module/workflow lists, API routes, environment variables, RL environments and task types stated in the docs match the code |
 
 ---
 
@@ -762,21 +918,35 @@ temporary `file:///` store for every test, keeping the real
 ### 10.1 `ci.yml` ("CI")
 
 - **Triggers:** push and pull requests.
-- **Runner:** `ubuntu-latest`, 40-minute job timeout.
-- **Steps:** set up Python **3.13** with pip caching,
-  `pip install -r requirements.txt`, then run `pytest -q tests/` with the
-  environment variable `API_SECRET_KEY=ci-test-key` (required by API tests).
+- **`lint` job:** Python 3.13, `pip install ruff`, `ruff check .` with the
+  correctness rule set from `pyproject.toml`.
+- **`test` job:** `ubuntu-latest`, 40-minute timeout; Python **3.13** with pip
+  caching, a cache of `~/.cache/huggingface`, `pip install -r requirements.txt`,
+  then `pytest --cov ... tests/` with `API_SECRET_KEY=ci-test-key`. The
+  `coverage.xml` report is uploaded as an artifact (7 days).
+- **`compose` job:** `docker compose config --quiet` validates `docker-compose.yml`.
 
 ### 10.2 `build-electron.yml` ("Build Desktop App")
 
 - **Triggers:** pushes to `main` / `master` plus `workflow_dispatch`.
 - **Matrix:** windows-latest, macos-latest, ubuntu-latest.
-- **Steps:** Node 20 with npm cache, `npm install`, then
-  `npm run dist -- --win` / `--mac` / `--linux` (`GH_TOKEN` provided on
-  macOS).
+- **Steps:** Node.js 22 with npm cache, `npm install` (retried three times), then
+  `npm run dist -- --win` / `--mac` / `--linux` (`GH_TOKEN` provided on macOS).
+- **Signing:** optional, through the `WIN_CSC_*` / `MAC_CSC_*` repository secrets
+  (see 4.6); unsigned otherwise.
 - **Artifacts:** uploads `dist/*.exe`, `dist/*.dmg`, or `dist/*.AppImage`
   named `automlops-studio-<os>` with 7-day retention.
-- No code signing is configured.
+
+### 10.3 `release.yml` ("Release")
+
+- **Triggers:** a pushed `v*` tag, or manual dispatch with a tag (created on the
+  selected ref if missing).
+- **Steps:** resolve and validate the tag name (inputs pass through environment
+  variables, never interpolated into scripts), build the same three installers
+  with the same optional signing secrets, and publish a GitHub Release with notes
+  generated from `git log`.
+- The installers bundle the Electron shell and app source only; Python with
+  `requirements.txt` must already be installed on the target machine.
 
 ---
 
@@ -792,7 +962,7 @@ The root `Dockerfile`:
 - Installs `requirements.txt`, runs as a non-root user (uid/gid 1000), and
   creates `mlruns/`, `data_lake/`, and `models/`.
 - `EXPOSE 7860`; CMD runs Streamlit on port 7860 (Hugging Face Spaces
-  convention).
+  convention). A `HEALTHCHECK` probes `/_stcore/health`.
 
 ```bash
 docker build -t automlops-studio .
@@ -825,9 +995,11 @@ registered model from MLflow and produces a zip containing:
 
 - a standalone FastAPI serving app,
 - a `requirements.txt`,
-- a `Dockerfile` (base `python:3.10-slim`, port 8000).
+- a `Dockerfile` (base `python:3.13-slim`, port 8000).
 
-Unzip the bundle and run it independently of the Studio.
+Unzip the bundle and run it independently of the Studio. The bundle's service is
+simpler than `api.py`: it has `/health` and `/predict` but not the API key, rate
+limit or metrics, so put it behind your own gateway if it is exposed.
 
 ---
 
@@ -838,32 +1010,42 @@ Unzip the bundle and run it independently of the Studio.
 | Symptom | Cause | Resolution |
 |---|---|---|
 | API fails to start with `RuntimeError: Missing required environment variable API_SECRET_KEY` | `API_SECRET_KEY` is unset | Create `.env` from `.env.example` and set `API_SECRET_KEY` before starting `api.py` |
-| `/predict` returns `400 No model loaded. Train a model first.` | No `.pkl` pipeline in `models/` | Train and save a pipeline first (joblib `.pkl` in `models/`) |
+| `/predict` returns `503 No model loaded. Train a model first.` | No `.pkl` pipeline in `models/` | Train and save a pipeline first (joblib `.pkl` in `models/`), then `POST /models/reload` |
+| `/predict` returns `429` | More than `API_RATE_LIMIT_PER_MINUTE` calls from one address | Wait `Retry-After` seconds, batch rows into fewer calls, or raise the limit |
+| `/predict` returns `413` | More than `API_MAX_ROWS` rows or a body over `API_MAX_BODY_BYTES` | Split the request or raise the limits |
 | `/health/ready` returns `503` | Missing API key or no model loaded | Check the detail object's `has_api_key` / `model_loaded` flags |
 | `mlflow ui` shows no experiments | Launched without the backend store URI | Use `mlflow ui --backend-store-uri sqlite:///mlflow.db --default-artifact-root mlruns --port 5000` |
-| Very slow / huge install | `requirements.txt` pins ~240 packages including PyTorch | Expected; allow several GB of disk and a stable connection |
-| Electron window shows the error page | Streamlit server not up after 20 retries | Ensure the Python environment (or `venv/Scripts/python.exe`) can run Streamlit; check port 8501 availability |
+| LunarLander / BipedalWalker missing from the RL environment list | Box2D is not installed | `pip install box2d` (needs a C++ toolchain and SWIG where no wheel exists) |
+| Very slow / huge install | `requirements.txt` pins ~240 packages including PyTorch | Expected; allow several GB of disk and a stable connection, or use the extras in `pyproject.toml` |
+| Electron window shows the error page | Python or Streamlit not available, or the server did not answer in time | Read the reason on the page; install `requirements.txt` into `venv/` or set `AUTOMLOPS_PYTHON` |
+| `git` says `detected dubious ownership` | The folder belongs to another Windows user | `git config --global --add safe.directory <path>` |
 
 ### 12.2 Known limitations
 
 - **Heavy dependency footprint:** the frozen requirements include PyTorch,
   transformers, and the full ML stack; installation is several gigabytes.
-- **Unused environment variables removed:** `LOG_LEVEL`, `MODEL_REGISTRY_PATH`,
-  and `DATA_LAKE_PATH` were removed from `.env.example` because no code
-  consumes them; the paths are hardcoded (`models/`, `./data_lake`).
+- **Unused environment variables:** `LOG_LEVEL`, `MODEL_REGISTRY_PATH` and
+  `DATA_LAKE_PATH` are not consumed by any code; the paths are hardcoded
+  (`models/`, `./data_lake`).
 - **`pytorch_forecast.py` naming:** the module does not depend on the
   pytorch-forecasting library; it implements custom PyTorch LSTM/TCN
   forecasters.
 - **Association rules:** implemented as a custom pairwise rule miner
   (support/confidence/lift), not Apriori/FP-Growth.
-- **Legacy data lake files:** `data_lake/uploads/` hash-prefixed CSVs and
-  the `processed_train` / `processed_validation` versions are artifacts from
-  older application versions and cannot be reproduced by current code.
-- **Missing desktop assets:** the Electron build references `assets/`
-  (including an app icon), which is absent from the repository; the icon
-  path is guarded so builds still succeed.
-- **This documentation reflects the current state of the codebase**; future
-  changes may render parts outdated.
+- **Detection metrics:** object detection and pose report precision / recall / F1 at a
+  single IoU of 0.5 (and PCK), not COCO mAP.
+- **Desktop installers do not bundle Python** and are unsigned unless signing secrets are
+  configured (see 4.6).
+- **Rate limiting is in memory**, per process; use a gateway for multi-worker
+  deployments. The exported API bundle has no authentication.
+- **`AutoMLTrainer` and the AutoML wizard are still large modules** (`classical.py`
+  about 3,500 lines, `sections/automl.py` about 1,800); splitting them further would
+  need the shared wizard state and trainer internals to be separated first.
+- **Ruff only enforces correctness rules** (syntax errors, undefined or shadowed
+  names, redefinitions, malformed literals). Unused imports and variables, bare
+  `except` clauses and style are not checked, and a number of them exist in the code.
+- **This documentation is checked mechanically only for the facts listed at the
+  top**; prose descriptions can still go stale.
 
 ---
 

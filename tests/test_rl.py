@@ -94,6 +94,16 @@ def test_get_available_rl_environments():
 
 
 @pytest.mark.skipif(not STABLE_BASELINES_AVAILABLE, reason="Stable Baselines3 not installed")
+def test_every_offered_environment_can_be_created():
+    """The list used to advertise ids (LunarLander-v2) that Gymnasium 1.x no longer registers."""
+    import gymnasium
+
+    for env_id in get_available_rl_environments():
+        env = gymnasium.make(env_id)
+        env.close()
+
+
+@pytest.mark.skipif(not STABLE_BASELINES_AVAILABLE, reason="Stable Baselines3 not installed")
 def test_rl_trainer_wrappers():
     """Test that RLTrainer accepts and uses wrappers."""
     wrappers = [
