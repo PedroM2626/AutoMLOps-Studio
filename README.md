@@ -158,7 +158,7 @@ Every model trained in **AutoMLOps Studio** undergoes an anatomical profile anal
 
 ## 🆕 What's New (Recent)
 
-Release notes live in [`CHANGELOG.md`](CHANGELOG.md). Highlights of **6.0.0**, which merges [Multi-AutoML-Interface](https://github.com/PedroM2626/Multi-AutoML-Interface) into this project:
+Release notes live in [`CHANGELOG.md`](CHANGELOG.md). Highlights of **6.0.0**, which merges the former Multi-AutoML-Interface project into this one:
 
 - **AutoGluon, FLAML, H2O AutoML and Lale** in the wizard, with a comparison of jobs on the same holdout.
 - **Multimodal** datasets, image jobs with AutoGluon, and an occlusion map that shows which regions of an image a prediction depends on.

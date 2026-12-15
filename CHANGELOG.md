@@ -6,8 +6,8 @@ match the latest entry (a test enforces it).
 
 ## [6.0.0] - 2026-12-15
 
-[Multi-AutoML-Interface](https://github.com/PedroM2626/Multi-AutoML-Interface) is now part of
-this project, with its git history.
+The former Multi-AutoML-Interface project is now part of this one, with its git history. Its own
+repository is discontinued.
 
 ### Added
 - **External AutoML engines**: AutoGluon, FLAML, H2O AutoML and Lale in the AutoML wizard. They run
