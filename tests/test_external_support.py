@@ -218,7 +218,7 @@ def test_exported_bundle_answers_without_the_studio(registered, tmp_path, monkey
         from fastapi.testclient import TestClient
         from app import app
         client = TestClient(app)
-        good = client.post("/predict", json={"x": 0.9, "n": 3, "city": None})
+        good = client.post("/predict", json={"x": 1, "n": 59, "city": None})
         bad = client.post("/predict", json={"x": 0.9})
         print(json.dumps([client.get("/health").json(), good.json(), bad.status_code]))
     """)

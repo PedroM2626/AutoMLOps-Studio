@@ -117,7 +117,7 @@ optuna==5.1.0
 packaging==26.4
 pandas==2.3.3
 patsy==1.0.3
-pillow==12.3.0
+pillow==13.0.0
 platformdirs==4.15.1
 plotly==7.2.0
 prettytable==3.19.0
@@ -189,7 +189,7 @@ wcwidth==0.9.6
 websockets==17.4
 werkzeug==3.1.9
 woodwork==0.31.0
-wrapt==2.6.0.dev1
+wrapt==2.5.2
 xgboost==3.4.1
 yarl==1.25.1
 zipp==4.1.2

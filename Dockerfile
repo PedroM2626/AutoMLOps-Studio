@@ -4,21 +4,26 @@ FROM python:3.13-slim
 # Set the working directory
 WORKDIR /app
 
-# Install system dependencies some libraries need (e.g. LightGBM, XGBoost, OpenCV)
+# Install system dependencies some libraries need (e.g. LightGBM, XGBoost, OpenCV).
+# The Java runtime is for H2O AutoML.
 RUN apt-get update && apt-get install -y \
     build-essential \
     libgomp1 \
     libgl1 \
     libglib2.0-0 \
     curl \
+    default-jre-headless \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy dependency files
-COPY requirements.txt .
+COPY requirements.txt requirements-lite.txt ./
 
-# Install the Python dependencies
+# requirements.txt has every engine; build with
+#   --build-arg REQUIREMENTS=requirements-lite.txt
+# for a smaller image without AutoGluon, H2O and Lale.
+ARG REQUIREMENTS=requirements.txt
 # Using --no-cache-dir to reduce image size
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r "$REQUIREMENTS"
 
 # Copy the rest of the project
 COPY . .

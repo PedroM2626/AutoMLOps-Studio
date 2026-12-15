@@ -15,6 +15,7 @@ htmlcov/
 # Node / Electron
 node_modules/
 dist/
+/runtime/
 assets/external/
 
 # Streamlit runtime state

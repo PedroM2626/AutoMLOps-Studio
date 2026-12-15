@@ -1,14 +1,10 @@
 """The audit gate's exception list, checked without reaching PyPI.
 
-`.github/vuln-exceptions.json` is what lets `pip-audit --strict` tolerate advisories it cannot fix
-(pillow's, because Streamlit caps `pillow<13`). The file is only trustworthy while two properties
-hold: every row still names the pin that is actually in the lock, and the cap that forces a row is
-re-checked rather than assumed. scripts/audit_exceptions.py and scripts/pillow_cap_check.py
-implement both, and these tests are the negative controls for them - a check that cannot fail is
-not a check.
+`.github/vuln-exceptions.json` is what lets the CI audit tolerate advisories that cannot be fixed
+here (pillow's, because AutoGluon caps `pillow<13`). It is only trustworthy while every row still
+names the pin that is in the lock and the cap that forces it, so both are checked.
 """
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -24,9 +20,8 @@ from audit_exceptions import (  # noqa: E402
     load_entries,
     pinned_versions,
 )
-from pillow_cap_check import fix_is_blocked, main as cap_check  # noqa: E402
 
-LOCKS = ("requirements.txt", "requirements-all.txt")
+LOCKS = ("requirements.txt", "requirements-lite.txt")
 
 
 def _write_lock(tmp_path, name, text):
@@ -120,7 +115,7 @@ def test_flags_from_a_report_cover_the_cap_advisories_and_only_those(tmp_path):
     assert "--ignore-vuln=CVE-2026-112895" in flags
     assert "--ignore-vuln=CVE-2026-112402" in flags
     assert not any("111111" in flag for flag in flags)
-    assert len(flags) == 4  # two advisories, id plus alias each
+    assert len(flags) == 7  # two advisories, id plus alias each, and the 3 ids of the h2o row
 
 
 def test_a_cap_row_without_the_report_refuses_to_guess(tmp_path):
@@ -132,49 +127,21 @@ def test_a_cap_row_can_name_several_unreachable_releases():
     """Dropping pkg_resources blocked setuptools 83.0.0 and every release after it, so an advisory
     fixed at 84.1.0 is as unreachable as one fixed at 83.0.0."""
     entries = load_entries()
-    record_84 = {"package": "setuptools", "version": "80.10.2", "id": "GHSA-xmj3-9gf7-h52w",
+    record_84 = {"package": "setuptools", "version": "81.0.0", "id": "GHSA-xmj3-9gf7-h52w",
                  "aliases": [], "fix_versions": ["84.1.0"]}
-    record_83 = {"package": "setuptools", "version": "80.10.2", "id": "PYSEC-2026-3447",
+    record_83 = {"package": "setuptools", "version": "81.0.0", "id": "PYSEC-2026-3447",
                  "aliases": [], "fix_versions": ["83.0.0"]}
-    assert is_tolerated(record_84, entries, "requirements-all.txt") is True
-    assert is_tolerated(record_83, entries, "requirements-all.txt") is True
+    assert is_tolerated(record_84, entries, "requirements.txt") is True
+    assert is_tolerated(record_83, entries, "requirements.txt") is True
 
 
 def test_a_reachable_alternative_keeps_the_advisory_red():
     """If one branch of the fix is a release the cap does not block, upgrading could help, so the
     exception must not swallow it."""
     entries = load_entries()
-    record = {"package": "setuptools", "version": "80.10.2", "id": "CVE-2026-999999",
+    record = {"package": "setuptools", "version": "81.0.0", "id": "CVE-2026-999999",
               "aliases": [], "fix_versions": ["83.0.0", "82.7.0"]}
-    assert is_tolerated(record, entries, "requirements-all.txt") is False
-
-
-@pytest.mark.parametrize(
-    ("specifier", "blocked"),
-    [
-        ("<13,>=7.1.0", True),      # Streamlit today: 13.0.0 unreachable
-        ("<14,>=9.2.0", False),     # cap lifted
-        (">=7.1.0", False),         # cap removed entirely
-        ("<=12.3.0", True),
-        ("~=12.0", True),
-        ("~=13.0", False),
-        ("==12.3.0", True),
-        ("<13.1", False),
-    ],
-)
-def test_the_cap_reader_judges_a_specifier_both_ways(specifier, blocked):
-    assert fix_is_blocked([specifier]) is blocked, specifier
-
-
-def test_the_cap_check_fails_loudly_once_the_cap_is_gone(monkeypatch, tmp_path):
-    lock = _write_lock(tmp_path, "requirements.txt", Path("requirements.txt").read_text(encoding="utf-8"))
-    monkeypatch.setattr("pillow_cap_check.pillow_specifiers", lambda version: ["<14,>=9.2.0"])
-    assert cap_check(str(lock)) == 1
-    monkeypatch.setattr("pillow_cap_check.pillow_specifiers", lambda version: ["<13,>=7.1.0"])
-    assert cap_check(str(lock)) == 0
-    # No pillow requirement at all is also actionable: nothing blocks the fix any more.
-    monkeypatch.setattr("pillow_cap_check.pillow_specifiers", lambda version: [])
-    assert cap_check(str(lock)) == 1
+    assert is_tolerated(record, entries, "requirements.txt") is False
 
 
 def test_the_exceptions_file_is_machine_readable():
@@ -183,41 +150,39 @@ def test_the_exceptions_file_is_machine_readable():
     assert isinstance(data["_comment"], list)
 
 
-def test_a_filtered_copy_still_matches_the_lock_it_came_from(tmp_path):
-    """The nightly audits requirements-all.txt minus pywin32 (no Linux distribution exists, and
-    pip-audit enumerates a lock by dry-run installing it). The rows describe the lock the user
-    installs, so --as has to keep them matching - otherwise the audit loses its tolerances and goes
-    red on packages that cannot be fixed here."""
-    text = "\n".join(line for line in Path("requirements-all.txt").read_text(encoding="utf-8").splitlines()
-                     if not line.startswith("pywin32=="))
-    copy = _write_lock(tmp_path, "requirements-all-audited.txt", text)
-    report = _report(tmp_path, [
-        ("pillow", "12.3.0", "CVE-2026-112895", "13.0.0"),
-        ("scikit-learn", "1.4.2", "PYSEC-2024-110", "1.5.0"),
-        ("setuptools", "80.10.2", "PYSEC-2026-3447", "83.0.0"),
-    ])
-    # A name no row claims earns no tolerance at all - fail closed, the second audit goes red on the
-    # pins that cannot move. --as is what keeps a filtered copy honest.
-    assert flags_for(copy) == []
-    # The real lock name does need the report, because pillow's row is defined by a condition.
-    with pytest.raises(NeedsReport, match="pillow"):
-        flags_for("requirements-all.txt")
-    records = __import__("audit_exceptions").read_report(report)
-    filtered = flags_for(copy, lock_name="requirements-all.txt", records=records)
-    whole = flags_for("requirements-all.txt", records=records)
-    assert filtered == whole
-    # 3 cap advisories (id + alias) plus the 6 ids of the two rows with no fix published
-    assert len(filtered) == 12
+def test_the_caps_behind_the_rows_still_exist():
+    """When one of these fails the cap is gone: raise the pin and delete the row."""
+    from importlib.metadata import PackageNotFoundError, requires
+
+    from packaging.requirements import Requirement
+
+    try:
+        needs = [Requirement(line) for line in requires("autogluon.multimodal")]
+    except PackageNotFoundError:
+        pytest.skip("AutoGluon is not installed")
+    pillow = next(need for need in needs if need.name.lower() == "pillow")
+    assert "13.0.0" not in pillow.specifier
+
+    import featuretools
+    assert "pkg_resources" in Path(featuretools.__file__).read_text(encoding="utf-8")
 
 
-def test_pywin32_is_the_only_pin_the_runner_cannot_install():
-    """The drop list in the workflow is one line long, and that is a measured claim: no pin in this
-    lock carries an environment marker to make itself platform-scoped, and pywin32 publishes
-    win32/win_amd64/win_arm64 wheels only. If a second such pin appears the step needs it, not a
-    guess."""
-    lines = Path("requirements-all.txt").read_text(encoding="utf-8").splitlines()
-    pinned = [line for line in lines if re.match(r"^[A-Za-z0-9._-]+==", line)]
-    assert [line for line in pinned if ";" in line] == []
-    assert [line for line in pinned if line.startswith("pywin32==")] == ["pywin32==312"]
-    assert len(pinned) == len(pinned_versions("requirements-all.txt"))
+def test_locks_match_what_pyproject_asks_for():
+    """Both locks come from pyproject.toml; a requirement edited there without recompiling is caught."""
+    import tomllib
 
+    from packaging.requirements import Requirement
+    from update_locks import LOCKS as COMPILED
+
+    project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+    for lock, extras in COMPILED.items():
+        pins = {name.lower().replace("_", "-").replace(".", "-"): version for name, version in pinned_versions(lock).items()}
+        wanted = list(project["dependencies"])
+        for extra in extras:
+            wanted += project["optional-dependencies"][extra]
+        for line in wanted:
+            need = Requirement(line)
+            if need.name == project["name"]:
+                continue
+            name = need.name.lower().replace("_", "-").replace(".", "-")
+            assert need.specifier.contains(pins[name], prereleases=True), f"{lock}: {line} against {pins[name]}"

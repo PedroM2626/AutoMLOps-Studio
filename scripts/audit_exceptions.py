@@ -1,6 +1,6 @@
 """Turn .github/vuln-exceptions.json into pip-audit flags, and refuse stale excuses.
 
-The audit gate has to tolerate some advisories (pillow 13 is unreachable while Streamlit caps
+The audit gate has to tolerate some advisories (pillow 13 is unreachable while AutoGluon caps
 `pillow<13`), but a list of ignored ids rots silently: pip-audit never complains about an id that
 matches nothing, so an exception would outlive the pin it was written for and keep swallowing
 whatever advisory landed on the replacement version. This script closes that hole: it fails when a
@@ -8,7 +8,7 @@ lock no longer pins the exact version an entry was written for, which forces who
 package to delete the entry it made obsolete.
 
 Rows come in two kinds. A *named* row lists advisory ids, for the case where no fix exists to talk
-about (nltk, h2o). A *cap* row names the release a third-party cap keeps out of reach and excuses
+about (h2o). A *cap* row names the release a third-party cap keeps out of reach and excuses
 only advisories whose fix is exactly that release - it has to be checked against a live report
 (`--report`), because the point is that nothing reported today survives the upgrade the cap blocks.
 An advisory fixed anywhere else stays red on purpose.

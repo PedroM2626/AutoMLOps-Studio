@@ -43,9 +43,9 @@
     <div class="container">
         <h1>Studio server is not available</h1>
         <p id="reason">The AutoMLOps Studio background server is taking longer than expected to start, or failed to start.</p>
-        <p>The desktop app needs Python 3.13 with the project requirements installed
-        (<code>pip install -r requirements.txt</code>). To use a specific interpreter, set the
-        <code>AUTOMLOPS_PYTHON</code> environment variable to its path.</p>
+        <p>The installed app brings its own Python. When it runs from the source code, it needs
+        Python 3.13 with <code>pip install -r requirements.txt</code>. To use another interpreter,
+        set the <code>AUTOMLOPS_PYTHON</code> environment variable to its path.</p>
         <button id="retry">Retry Connection</button>
     </div>
     <script>

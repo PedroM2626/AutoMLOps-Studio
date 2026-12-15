@@ -1,12 +1,13 @@
 {
   "name": "automlops-studio-desktop",
-  "version": "5.12.0",
+  "version": "6.0.0",
   "description": "Desktop wrapper for AutoMLOps Studio",
   "main": "electron-main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --publish never",
-    "pack": "electron-builder --dir",
+    "runtime": "node scripts/prepare_python_runtime.js",
+    "dist": "npm run runtime && electron-builder --publish never",
+    "pack": "npm run runtime && electron-builder --dir --publish never",
     "postinstall": "electron-builder install-app-deps"
   },
   "build": {
@@ -18,8 +19,11 @@
       "electron-preload.js",
       "app.py",
       "src/**/*",
+      "!**/__pycache__/**",
       "requirements.txt",
+      "requirements-lite.txt",
       ".env.example",
+      ".streamlit/config.toml",
       "assets/**/*",
       "error_loading.html"
     ],
@@ -31,14 +35,23 @@
     },
     "mac": {
       "target": "dmg"
+    },
+    "extraResources": [
+      {
+        "from": "runtime",
+        "to": "runtime"
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
     }
   },
   "devDependencies": {
-    "electron": "^40.6.0",
-    "electron-builder": "^26.8.1",
-    "wait-on": "^7.2.0"
+    "electron": "^44.4.5",
+    "electron-builder": "^26.15.3"
   },
-  "dependencies": {
-    "tree-kill": "^1.2.2"
+  "overrides": {
+    "tar": "^8.1.9"
   }
 }

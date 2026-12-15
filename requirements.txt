@@ -281,7 +281,7 @@ wcwidth==0.9.6
 websockets==17.4
 werkzeug==3.1.9
 woodwork==0.31.0
-wrapt==2.6.0.dev1
+wrapt==2.5.2
 xgboost==3.4.1
 xxhash==4.1.0
 yarl==1.25.1

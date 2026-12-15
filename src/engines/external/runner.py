@@ -311,6 +311,9 @@ def run_external_job(config: dict, log, status_queue) -> None:
     for name in _ENGINE_LOGGERS:
         logging.getLogger(name).propagate = True
 
+    # One line per file probed on the Hugging Face Hub would bury the engine's own log.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
     experiment = "".join(c for c in config.get("experiment_name", "") if ord(c) < 128) or "External_Engines"
     base_dir = config.get("work_dir") or tempfile.mkdtemp(prefix="automlops_engine_")
     work_dir, model_dir = os.path.join(base_dir, "work"), os.path.join(base_dir, "model")

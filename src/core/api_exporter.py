@@ -30,7 +30,7 @@ except Exception as e:
     model = None
 
 def match_signature(df):
-    """JSON writes 3.0 as 3 and an empty value as null; mlflow refuses both in a decimal column."""
+    # JSON writes 3.0 as 3 and an empty value as null; mlflow refuses both in a decimal column.
     schema = model.metadata.get_input_schema()
     if schema is None or not schema.has_input_names():
         return df

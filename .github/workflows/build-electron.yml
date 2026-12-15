@@ -23,6 +23,18 @@ jobs:
           node-version: "22"
           cache: 'npm'
 
+      - name: Set up Python (build tool for the bundled runtime)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        run: python -m pip install uv
+
+      - name: Install OpenMP (xgboost needs it on macOS)
+        if: matrix.os == 'macos-latest'
+        run: brew install libomp
+
       - name: Install Node dependencies
         shell: bash
         run: |
@@ -65,6 +77,19 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: npm run dist -- --linux
 
+      - name: Check the packaged app
+        shell: bash
+        run: |
+          # The app folder and the runtime folder sit side by side in every platform's layout.
+          manifest="$(find dist -type f -name runtime-manifest.json | head -n 1)"
+          test -n "$manifest" || { echo "::error::no bundled runtime under dist/"; exit 1; }
+          runtime="$(dirname "$manifest")"; resources="$(dirname "$runtime")"
+          python="$runtime/$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).interpreter" "$manifest")"
+          for file in app.py src/ui/sections/automl.py .streamlit/config.toml; do
+            test -f "$resources/app/$file" || { echo "::error::$file was not packaged"; exit 1; }
+          done
+          PYTHONPATH="$resources/app" "$python" -c "import src.ui.sections.automl"
+
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -73,4 +98,4 @@ jobs:
             dist/*.exe
             dist/*.dmg
             dist/*.AppImage
-          retention-days: 7
+          retention-days: 3

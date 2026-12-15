@@ -1,0 +1,61 @@
+name: Security bump
+
+# Moves the pins that pip-audit can fix and opens a pull request. It never merges: opening one
+# needs "Allow GitHub Actions to create and approve pull requests" in the repository settings.
+
+on:
+  schedule:
+    - cron: "30 3 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Upgrade the packages with a published fix
+        run: |
+          python -m pip install uv pip-audit
+          python scripts/update_locks.py --fix-audit | tee summary.json
+          { echo '```json'; cat summary.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- requirements.txt requirements-lite.txt; then
+            echo "Nothing to upgrade."
+            exit 0
+          fi
+          branch="security/bump-$(date -u +%Y-%m-%d)"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch already exists; leaving it alone."
+            exit 0
+          fi
+          {
+            echo "Versions moved by \`scripts/update_locks.py --fix-audit\`. \`still_exposed\` lists packages"
+            echo "that another requirement keeps from reaching the fix."
+            echo
+            echo '```json'; cat summary.json; echo '```'
+            echo
+            echo "A pull request opened by a workflow does not start CI: close and reopen it to run the tests."
+          } > body.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add requirements.txt requirements-lite.txt
+          git commit -m "fix(deps): move the pins the audit flagged to their fix releases"
+          git push origin "$branch"
+          gh pr create --title "fix(deps): security bump $(date -u +%Y-%m-%d)" --body-file body.md

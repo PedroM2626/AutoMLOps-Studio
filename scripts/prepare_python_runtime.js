@@ -1,9 +1,8 @@
-// Builds a self-contained Python runtime (interpreter + the pinned core stack) under
+// Builds a self-contained Python runtime (interpreter + requirements-lite.txt) under
 // runtime/ so the packaged desktop app does not need Python installed by the user.
 //
 //   node scripts/prepare_python_runtime.js [--force]
-//   RUNTIME_REQUIREMENTS=requirements-all.txt RUNTIME_PYTHON_VERSION=3.11 \
-//     node scripts/prepare_python_runtime.js   # every engine, see requirements-all.in
+//   RUNTIME_REQUIREMENTS=requirements.txt node scripts/prepare_python_runtime.js   # every engine
 //
 // Requires: node, and a python on PATH (or PYTHON_BIN) that can run `python -m uv`.
 const { execFileSync } = require('child_process');
@@ -14,13 +13,10 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'runtime');
-// The installers ship the core stack. requirements-all.txt adds the engines whose pins drag
-// numpy/pandas/scikit-learn back (PyCaret, Lale, TPOT) and torch, which multiplies the payload:
-// it is there for a local build, not for a GitHub release asset (2 GiB per file).
-const REQUIREMENTS = path.join(ROOT, process.env.RUNTIME_REQUIREMENTS || 'requirements.txt');
-// numpy 2.5.0 requires Python >=3.12, so the bundled interpreter is 3.12; requirements-all.txt
-// needs 3.11 because pycaret 3.3.2 refuses to import on anything newer.
-const PYTHON_VERSION = process.env.RUNTIME_PYTHON_VERSION || '3.12';
+// The installers ship the light lock: the Studio's own engine plus FLAML. AutoGluon, H2O and Lale
+// are for a local build, since a GitHub release asset is limited to 2 GiB.
+const REQUIREMENTS = path.join(ROOT, process.env.RUNTIME_REQUIREMENTS || 'requirements-lite.txt');
+const PYTHON_VERSION = '3.13';
 const IS_WINDOWS = process.platform === 'win32';
 
 function run(cmd, args, opts = {}) {
@@ -63,6 +59,17 @@ function resolveUv() {
 function uv(args) {
     const resolved = resolveUv();
     return run(resolved.cmd, [...resolved.args, ...args]);
+}
+
+// On Linux the PyPI build of torch brings about 3 GB of CUDA libraries. The installer uses the
+// CPU build from the PyTorch index instead, and leaves the CUDA packages of the lock out.
+function runtimeRequirements() {
+    if (process.platform !== 'linux') return { file: REQUIREMENTS, extra: [] };
+    const gpuOnly = /^(nvidia-(?!ml-py)|cuda-|triton)/;
+    const lines = fs.readFileSync(REQUIREMENTS, 'utf8').split(/\r?\n/).filter((line) => !gpuOnly.test(line));
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-req-')), 'requirements.txt');
+    fs.writeFileSync(file, lines.join('\n'));
+    return { file, extra: ['--extra-index-url', 'https://download.pytorch.org/whl/cpu'] };
 }
 
 // Hash of the pinned dependency set, so a rebuild is skipped when nothing changed.
@@ -234,7 +241,7 @@ function main() {
     }
 
     fs.rmSync(OUT_DIR, { recursive: true, force: true });
-    const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'ma-runtime-'));
+    const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-runtime-'));
 
     console.log(`Installing standalone CPython ${PYTHON_VERSION}...`);
     uv(['python', 'install', PYTHON_VERSION, '--install-dir', stage, '--no-bin']);
@@ -258,7 +265,7 @@ function main() {
         console.log(`Removed ${path.relative(OUT_DIR, marker)}`);
     }
 
-    console.log('Installing the pinned core stack into the bundled interpreter...');
+    console.log(`Installing ${path.basename(REQUIREMENTS)} into the bundled interpreter...`);
     // With the interpreter's own pip, not `uv pip install --system`: uv changed what it accepts
     // as a system Python between releases and now answers "No system Python installation found
     // for path runtime/bin/python3" for this copied tree on Linux and macOS (Windows still
@@ -270,13 +277,14 @@ function main() {
     } catch {
         run(interpreterExe, ['-m', 'ensurepip', '--upgrade', '--default-pip']);
     }
-    run(interpreterExe, ['-m', 'pip', 'install', '--quiet', '--no-input', '-r', REQUIREMENTS]);
+    const { file, extra } = runtimeRequirements();
+    run(interpreterExe, ['-m', 'pip', 'install', '--quiet', '--no-input', '--no-cache-dir', ...extra, '-r', file]);
 
     bundleLibomp(interpreterExe);
 
     const probe = run(interpreterExe, [
         '-c',
-        'import sys; import streamlit, mlflow, flaml, pandas, numpy, sklearn; print(sys.version.split()[0])',
+        'import sys; import streamlit, mlflow, torch, xgboost, flaml, pandas, numpy, sklearn; print(sys.version.split()[0])',
     ]);
     console.log(`Import check passed (Python ${probe.trim()}).`);
 

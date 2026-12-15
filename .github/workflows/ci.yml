@@ -60,6 +60,60 @@ jobs:
           path: coverage.xml
           retention-days: 7
 
+  engines:
+    # Trains every external engine for real and serves the model it logged.
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: 'pip'
+
+      - name: Set up Java (H2O)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Train and serve with every engine
+        run: pytest -m engine tests/test_external_engines.py
+
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Known vulnerabilities in the Python locks
+        run: |
+          python -m pip install pip-audit
+          # Tolerated advisories are rows of .github/vuln-exceptions.json, each with its reason.
+          for lock in requirements.txt requirements-lite.txt; do
+            pip-audit -r "$lock" --no-deps --disable-pip -f json -o report.json || true
+            flags="$(python scripts/audit_exceptions.py "$lock" --report report.json)"
+            pip-audit -r "$lock" --no-deps --disable-pip $flags
+          done
+
+      - name: Known vulnerabilities in the desktop shell
+        run: npm audit --audit-level=high
+
   compose:
     runs-on: ubuntu-latest
     timeout-minutes: 5

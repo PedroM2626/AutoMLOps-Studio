@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import sys
 
 import pandas as pd
 
@@ -81,6 +82,18 @@ def _train_tabular(spec: TrainSpec, model_dir: str) -> TrainResult:
     )
 
 
+def _loader_workers() -> dict:
+    """Data loader processes, stored in the model: predictions read a few rows, so none then.
+
+    Windows and macOS start each one from scratch, importing AutoGluon again (about 15 seconds
+    per process, at every validation), which costs far more than loading the batches here.
+    """
+    workers = {"env.num_workers_inference": 0}
+    if sys.platform in ("win32", "darwin"):
+        workers["env.num_workers"] = 0
+    return workers
+
+
 def _train_multimodal(spec: TrainSpec, model_dir: str) -> TrainResult:
     from autogluon.multimodal import MultiModalPredictor
 
@@ -98,7 +111,7 @@ def _train_multimodal(spec: TrainSpec, model_dir: str) -> TrainResult:
             label=target, problem_type=_problem_type(spec, frame[target]), eval_metric=metric,
             path=os.path.join(spec.work_dir, f"fit_{index}"), presets=preset, verbosity=2,
         ).fit(train_data=frame, time_limit=spec.budget_per_target, seed=spec.seed,
-              column_types=column_types or None)
+              column_types=column_types or None, hyperparameters=_loader_workers())
         # standalone: the backbone goes into the folder, so loading needs no download.
         predictor.save(os.path.join(model_dir, _folder(index)), standalone=True)
         score = predictor.fit_summary(verbosity=0).get(f"val_{metric}")
