@@ -1,8 +1,9 @@
 # AutoMLOps Studio — Project Documentation
 
-> Comprehensive technical reference for the AutoMLOps Studio codebase (version 5.12.0).
+> Comprehensive technical reference for the AutoMLOps Studio codebase (version 6.0.0).
 > Facts stated here that can be checked mechanically (versions, endpoints, environment
-> variables, test files, source modules, workflows, pinned packages, RL environments) are
+> variables, test files, source modules, workflows, pinned packages, external engines, RL
+> environments) are
 > verified by `tests/test_docs_consistency.py`, so a change that makes them stale fails CI.
 
 ---
@@ -15,7 +16,7 @@
 4. [Running Guide](#4-running-guide)
 5. [Module Reference](#5-module-reference)
    - [src/core](#51-srccore)
-   - [src/engines](#52-srcengines)
+   - [src/engines](#52-srcengines) (with the external engines)
    - [src/tracking](#53-srctracking)
    - [src/deploy and src/utils](#54-srcdeploy-and-srcutils)
    - [src/ui](#55-srcui)
@@ -32,12 +33,13 @@
 ## 1. Overview
 
 AutoMLOps Studio is an end-to-end machine learning operations platform that
-combines automated model training (AutoML), reinforcement learning, computer
-vision, experiment tracking, model registry, deployment tooling, and production
+combines automated model training (AutoML, with its own engine and with AutoGluon,
+FLAML, H2O AutoML and Lale), reinforcement learning, computer vision, experiment tracking, model registry, deployment tooling, and production
 monitoring into a single desktop/web application.
 
 The project is licensed under the **MIT License** (Copyright (c) 2026 Pedro
-Morato Lahoz). Release notes are in `CHANGELOG.md`.
+Morato Lahoz). Release notes are in `CHANGELOG.md`. Version 6.0.0 merged the
+Multi-AutoML-Interface project into this one; its git history is part of this repository.
 
 ### 1.1 Main Components
 
@@ -46,7 +48,7 @@ Morato Lahoz). Release notes are in `CHANGELOG.md`.
 | **Streamlit GUI** | `app.py`, `src/ui/` | `app.py` sets up the page, applies the theme, renders the sidebar and routes to one module per section in `src/ui/sections/`. The sidebar offers **8 sections**: Overview, Data, AutoML, Reinforcement Learning, Experiments, Registry & Deploy, Monitoring, and What-If Simulator. Together they host the wizard-style AutoML pipeline, the data lake browser, drift analysis (a KS / chi-square detector), RL training UI, experiment/job dashboard, model registry, deployment actions, and telemetry-based production drift monitoring. |
 | **FastAPI serving API** | `api.py` | A model-serving service (`AutoML Model Serving API`) with health probes, an API-key-protected `/predict` endpoint, a per-caller rate limit, request-size caps, Prometheus metrics and model listing/reload. It loads the newest `.pkl` pipeline from `models/` and logs every prediction to a SQLite telemetry store. |
 | **Engine facade** | `automl_engine.py` | A compatibility facade re-exporting `AutoMLDataProcessor`, `AutoMLTrainer` (an adapter subclass over the classical engine), `RLTrainer`, `TransformersWrapper`, `load_pipeline` / `save_pipeline`, and availability flags. Used by `api.py` and tests. |
-| **Electron desktop wrapper** | `electron-main.js`, `electron-preload.js`, `error_loading.html`, `package.json` | Packages the Streamlit app as a desktop application. Spawns a headless Streamlit server as a child process and loads it in a Chromium window. |
+| **Electron desktop wrapper** | `electron-main.js`, `electron-preload.js`, `error_loading.html`, `package.json` | Packages the Streamlit app, and the Python it needs, as a desktop application. Spawns a headless Streamlit server as a child process and loads it in a Chromium window. |
 | **Docker stack** | `Dockerfile`, `docker-compose.yml` | Containerized deployment: a standalone image for Hugging Face Spaces (port 7860) and a 3-service compose stack (API, dashboard, MLflow UI), all with health checks. |
 | **Hugging Face Spaces** | `Dockerfile` | The Dockerfile follows the HF Spaces convention (`EXPOSE 7860`, Streamlit on port 7860) for a public demo deployment. |
 
@@ -57,11 +59,16 @@ Supporting packages:
 - `src/engines` — classical AutoML (with its custom estimators, metrics and model
   persistence helpers), computer vision, reinforcement learning, stability analysis,
   and PyTorch time-series models.
+- `src/engines/external` — AutoGluon, FLAML, H2O AutoML and Lale: the task catalog, the
+  job runner, and the MLflow model that serves all four.
 - `src/tracking` — background job management, MLflow tracking/registry, and
   inference telemetry.
 - `src/deploy`, `src/utils` — Hugging Face deployment, SHAP explainers,
   consumption-code generation, and the "5 Pillars of ML" model profile.
 - `src/ui` — the Streamlit theme, sidebar, shared widgets and the section modules.
+- `scripts/` — lock updates (`update_locks.py`), the audit's tolerated advisories
+  (`audit_exceptions.py`) and the bundled Python of the desktop app
+  (`prepare_python_runtime.js`).
 - `debug_manager.py` — a manual debug script that submits a dummy
   classification job to `TrainingJobManager` and prints a JSON summary.
 
@@ -79,7 +86,9 @@ Supporting packages:
    **multiprocessing `spawn` worker** subprocess with dedicated log/status
    queues and a pause event.
 3. Workers execute the **preprocessing** (`AutoMLDataProcessor`) and the
-   selected **engine** (`AutoMLTrainer`, `CVAutoMLTrainer`, or `RLTrainer`).
+   selected **engine** (`AutoMLTrainer`, `CVAutoMLTrainer`, or `RLTrainer`). For an
+   external engine the worker calls `run_external_job` instead, which hands the engine
+   the raw columns.
 4. Every run is tracked in **MLflow** using a SQLite backend
    (`sqlite:///mlflow.db`) with artifacts stored in `mlruns/`. Winning
    pipelines can be registered in the MLflow model registry.
@@ -115,6 +124,8 @@ Supporting packages:
         ┌──────────────┐  ┌───────────────┐  ┌────────────────┐│
         │ AutoMLTrainer│  │CVAutoMLTrainer│  │ RLTrainer /    ││
         │ (classical)  │  │  (vision)     │  │OfflineRLTrainer││
+        │ or external  │  │               │  │                ││
+        │ engine runner│  │               │  │                ││
         └──────┬───────┘  └──────┬────────┘  └──────┬─────────┘│
                │                 │                  │          │
                ▼                 ▼                  ▼          │
@@ -150,7 +161,15 @@ Supporting packages:
 - **Process isolation for training**: each job runs in a `spawn`-mode
   subprocess so long trainings never block the GUI and can be paused,
   resumed, or cancelled. A thin entry shim (`src/tracking/worker.py`) exists
-  to avoid Windows spawn pickling issues.
+  to avoid Windows spawn pickling issues. The workers are not daemon processes, because
+  engines start processes of their own (data loaders, H2O's Java cluster). Cancelling ends
+  the whole process tree, and a worker stops by itself when the app that started it is gone.
+- **One scoring path**: `src/engines/metrics.py` computes the holdout metrics of every
+  engine. Each job stores a fingerprint of its holdout rows, and only jobs with the same
+  fingerprint are compared.
+- **External models are MLflow models**: each one is logged with its own loading code, its
+  input signature and its pinned packages, so the registry, the What-If page and an
+  exported API bundle use it without knowing the engine.
 - **Local-first MLflow**: the default tracking URI is
   `sqlite:///mlflow.db` with `mlruns/` as the artifact root, so the whole
   platform works offline; DagsHub credentials can optionally point tracking
@@ -172,10 +191,26 @@ Supporting packages:
   Python 3.13, and the devcontainer uses a Python 3.13 image).
 - Node.js 22 is only required if you build the Electron desktop app (the build
   workflows use it).
-- `requirements.txt` is the frozen, fully-tested lock (a list of ~240 pinned
-  packages) that CI, Docker and the desktop app install. `pyproject.toml` lists
-  only the direct dependencies as compatible ranges, with extras for lighter
-  installs (see 3.2). Notable pinned versions:
+- A **Java runtime** is only required for H2O AutoML (found on `PATH` or through
+  `JAVA_HOME`). The Docker image and the dev container include one.
+- macOS needs version 14 or newer on Apple Silicon, because `onnxruntime` publishes no
+  wheel for anything older, plus `brew install libomp` for XGBoost and LightGBM.
+- `requirements.txt` is the frozen lock with every engine and the test tools; CI and Docker
+  install it. `requirements-lite.txt` leaves out AutoGluon, H2O, Lale and the test tools;
+  the desktop installers carry it. Both are valid on Windows, Linux and macOS, and on Windows
+  they bring the CPU build of PyTorch. `pyproject.toml` lists only the direct
+  dependencies as compatible ranges, with extras for custom installs (see 3.2).
+
+To change a dependency, edit `pyproject.toml` and regenerate both locks (needs
+`pip install uv pip-audit`):
+
+```bash
+python scripts/update_locks.py                      # after editing pyproject.toml
+python scripts/update_locks.py --upgrade streamlit  # move one package
+python scripts/update_locks.py --fix-audit          # move what pip-audit can fix
+```
+
+Versions that nothing asks to move stay as they are. Notable versions in `requirements.txt`:
 
 | Package | Version |
 |---|---|
@@ -195,6 +230,11 @@ Supporting packages:
 | gymnasium | 1.4.0 |
 | d3rlpy | 2.8.0 |
 | shap | 0.54.1 |
+| autogluon-tabular | 1.6.3 |
+| autogluon-multimodal | 1.6.3 |
+| flaml | 2.8.0 |
+| h2o | 3.46.0.12 |
+| lale | 0.9.6 |
 | pytest | 9.2.0 |
 
 ### 3.2 Install Steps
@@ -213,9 +253,11 @@ source venv/bin/activate
 
 # 3. Install dependencies (large download: includes PyTorch, several GB)
 pip install -r requirements.txt
+# or, without AutoGluon, H2O and Lale:
+# pip install -r requirements-lite.txt
 ```
 
-Lighter alternatives, using the extras in `pyproject.toml`:
+Custom installs, using the extras in `pyproject.toml`:
 
 | Command | Adds |
 |---|---|
@@ -224,6 +266,7 @@ Lighter alternatives, using the extras in `pyproject.toml`:
 | `pip install -e ".[nlp]"` | torch, transformers, sentence-transformers |
 | `pip install -e ".[rl]"` | gymnasium, stable-baselines3, d3rlpy, pygame, torch |
 | `pip install -e ".[box2d]"` | Box2D, which enables LunarLander and BipedalWalker (needs a C++ toolchain and SWIG where no wheel exists) |
+| `pip install -e ".[flaml]"`, `".[autogluon]"`, `".[h2o]"`, `".[lale]"` | one external engine; `".[engines]"` installs the four |
 | `pip install -e ".[dev]"` | pytest, pytest-mock, pytest-cov, httpx, ruff |
 
 ### 3.3 Environment Configuration (`.env`)
@@ -245,6 +288,8 @@ cp .env.example .env      # Windows (PowerShell): Copy-Item .env.example .env
 | `API_RATE_LIMIT_PER_MINUTE` | Optional | `/predict` calls allowed per caller address per minute (default 120; beyond that `429` with a `Retry-After` header). |
 | `TELEMETRY_RETENTION_DAYS` | Optional | Telemetry rows older than this many days are deleted when the API starts (default 90). |
 | `DRIFT_ALERT_WEBHOOK` | Optional | URL that `python -m src.core.drift_monitor` POSTs drift alerts to. |
+| `H2O_MAX_MEMORY` | Optional | Memory of the Java cluster started by an H2O training job (default `2G`). |
+| `H2O_SERVING_MEMORY` | Optional | Memory of the Java cluster started to predict with an H2O model (default `1G`). |
 | `LOG_LEVEL` | Unsupported | Not read anywhere in the code. |
 | `MODEL_REGISTRY_PATH` | Unsupported | Not read; the registry path is hardcoded to `models/`. |
 | `DATA_LAKE_PATH` | Unsupported | Not read; the data lake path is hardcoded to `./data_lake`. |
@@ -262,7 +307,7 @@ cp .env.example .env      # Windows (PowerShell): Copy-Item .env.example .env
 
 `.devcontainer/devcontainer.json` provides a GitHub Codespaces /
 VS Code devcontainer based on a **Python 3.13** (bookworm) image. It installs
-`requirements.txt` and starts Streamlit on port 8501 with Streamlit's default
+`requirements.txt` and a Java runtime, and starts Streamlit on port 8501 with Streamlit's default
 CORS and XSRF protection left on.
 
 ---
@@ -335,22 +380,39 @@ repository to a Space of type "Docker" runs the GUI at the Space URL.
 ### 4.6 Electron Desktop App
 
 ```bash
-npm install     # install electron, electron-builder, wait-on, tree-kill
-npm start       # run the desktop app (electron .)
-npm run dist    # build distributable packages (electron-builder, --publish never)
+npm install      # install electron and electron-builder
+npm start        # run the desktop app from the source code (electron .)
+npm run runtime  # build the Python that goes into the installers, under runtime/
+npm run dist     # runtime + installers (electron-builder, --publish never)
 ```
+
+`npm run runtime` needs `uv` in the Python on `PATH` (`pip install uv`; `PYTHON_BIN` points to
+another interpreter). It downloads a standalone Python 3.13, installs `requirements-lite.txt`
+into it and checks that the main packages import. An unchanged runtime is reused.
+`RUNTIME_REQUIREMENTS=requirements.txt` bundles every engine instead, for a private build:
+the result is larger than the 2 GiB GitHub accepts for a release file. On Linux the CPU build of
+PyTorch is used.
 
 How it works: `electron-main.js` picks a free port (8501 when available,
 otherwise an OS-assigned one) and resolves the Python interpreter in this order:
 the `AUTOMLOPS_PYTHON` environment variable, `venv/Scripts/python.exe` (or
-`venv/bin/python`) next to the app, then the system `python` / `python3`. It first
+`venv/bin/python`) next to the app, the bundled runtime, then the system `python` /
+`python3`. An installed app has no `venv/`, so it uses the bundled runtime. It first
 checks that the interpreter can `import streamlit`; if not, the window shows
 `error_loading.html` with the reason. Otherwise it spawns
 `python -m streamlit run app.py --server.headless true` on that port, loads
-`http://127.0.0.1:<port>` in a BrowserWindow (retrying up to 20 times, then
+`http://127.0.0.1:<port>` in a BrowserWindow (retrying for up to 60 seconds, then
 falling back to the error page), sets `IS_ELECTRON_APP=true`, and kills the Python
 process on quit. `electron-preload.js` exposes
-`window.electronAPI = { isDesktop: true, platform }` via contextBridge.
+`window.electronAPI = { isDesktop: true, platform }` via contextBridge. Links to other
+sites open in the system browser.
+
+The installed app works in a per-user folder, so data survives an update:
+`%APPDATA%\automlops-studio-desktop\workspace` on Windows,
+`~/.config/automlops-studio-desktop/workspace` on Linux and
+`~/Library/Application Support/automlops-studio-desktop/workspace` on macOS. `mlflow.db`,
+`mlruns/`, `data_lake/`, `models/` and an optional `.env` live there. Run from the source code,
+the app uses the repository folder.
 
 Build targets per platform (configured in `package.json`, `asar: false`, icon
 `assets/icon.png`):
@@ -361,8 +423,9 @@ Build targets per platform (configured in `package.json`, `asar: false`, icon
 | Linux | `AppImage` |
 | macOS | `dmg` |
 
-The installers contain the Electron shell and the app source, **not Python**: the
-target machine needs Python 3.13 with `requirements.txt` installed.
+The installers contain Python 3.13 with `requirements-lite.txt`, which means the Studio's
+engine and FLAML. For AutoGluon, H2O or Lale, set `AUTOMLOPS_PYTHON` to a Python 3.13
+environment with `requirements.txt` installed.
 
 Code signing is optional and off by default. To sign, add the repository
 secrets `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` (a base64 `.pfx` and its
@@ -469,7 +532,8 @@ Windows Task Scheduler or a CI schedule and act on the exit code.
 - **API:** `export_model_api(model_name, version) -> zip path`. Pulls a
   registered model from MLflow and bundles a self-contained FastAPI app,
   a requirements file, and a Dockerfile (`python:3.13-slim`, port 8000)
-  into a zip archive. Wired into the Registry & Deploy section of the GUI.
+  into a zip archive. Models of external engines are supported; the Dockerfile of an
+  H2O model also installs a Java runtime. Wired into the Registry & Deploy section of the GUI.
 
 #### `notebook_generator.py` — `WhiteboxNotebookGenerator`
 
@@ -479,13 +543,14 @@ Windows Task Scheduler or a CI schedule and act on the exit code.
   5-Pillars profile). The notebook is written to the current directory as
   `automl_candidate_pipeline_<hex>.ipynb` and logged to MLflow as an
   artifact by the job worker.
+- **External engines:** `generate_external_notebook` writes a notebook that trains the same
+  engine with the same settings by calling the engine's own library.
 
 ### 5.2 `src/engines`
 
 #### `classical.py` — `AutoMLTrainer`
 
-The core AutoML engine (about 3,500 lines after the estimators, metrics and
-persistence helpers were moved out).
+The core AutoML engine (about 3,500 lines).
 
 - **Constructor:** `AutoMLTrainer(task_type, preset, ensemble_config,
   use_ensemble, use_deep_learning, ensemble_mode, n_jobs, data_type,
@@ -528,7 +593,9 @@ density models `DensityKDEWrapper`, `DensityGMMWrapper` and `DensityHistogram`;
 #### `metrics.py`
 
 `calculate_c_index` (survival concordance) and `calculate_qini_score`
-(normalised Qini area for uplift).
+(normalised Qini area for uplift). `holdout_metrics` computes the holdout metrics of every
+engine, the Studio's and the external ones, and `holdout_signature` fingerprints the holdout
+rows so that only comparable jobs are compared. `LOWER_IS_BETTER` lists the error metrics.
 
 #### `model_info.py`
 
@@ -590,6 +657,23 @@ library**. It implements pure PyTorch models — `LSTMForecaster` and
 estimator `PyTorchTimeSeriesRegressor(model_type='lstm' | 'tcn')`, which the
 classical engine uses for the `forecast` task.
 
+#### `external/` — AutoGluon, FLAML, H2O AutoML and Lale
+
+| Module | Role |
+|---|---|
+| `catalog.py` | `ENGINES`: which engine trains which task on which data type. `engines_for()` returns the engines usable here and the reason for each one that is not (package missing, no Java). The catalog is the only place that decides what the app offers. |
+| `base.py` | `TrainSpec` (what an engine receives) and `TrainResult` (what it returns). |
+| `autogluon_engine.py` | `TabularPredictor` for tables, `MultiModalPredictor` for text, images and mixed columns. Multi-target tasks train one predictor per column. |
+| `flaml_engine.py` | FLAML `AutoML`, including its time-series and ranking tasks. |
+| `h2o_engine.py` | `H2OAutoML` on a private Java cluster bound to `127.0.0.1`, which ends with the job. |
+| `lale_engine.py` | Hyperopt over a small planned scikit-learn pipeline. |
+| `images.py` | Reads an image archive (one folder per class, or a CSV of labels) with path checks. |
+| `runner.py` | `run_external_job(config)`: prepares the rows, splits the holdout, trains, scores and logs the run, the model and the notebook to MLflow. |
+| `serving_model.py` | `EngineModel`, the MLflow model of all four engines. It is logged as the model's own code and imports nothing from `src`, so it loads outside the Studio. |
+| `saliency.py` | `occlusion_map()`: covers an image patch by patch and measures how much the predicted class loses. |
+
+See [Section 6.1](#61-external-automl-engines) for what they support and their limits.
+
 `src/engines/__init__.py` re-exports the trainers and sets
 `CVAutoMLTrainer = None` as a placeholder (vision is imported lazily by the
 orchestrator/app).
@@ -608,7 +692,11 @@ orchestrator/app).
 - **Worker behavior:** `_training_worker` sets the MLflow tracking URI
   (default `sqlite:///mlflow.db`), applies optional DagsHub credentials, runs
   preprocessing + `AutoMLTrainer`, evaluates on a holdout set, generates the
-  whitebox notebook, and emits a results dictionary.
+  whitebox notebook, and emits a results dictionary. With `model_source` set to an external
+  engine it runs `run_external_job` instead.
+- **Stopping:** `cancel_job` ends the worker and every process it started, marks the MLflow
+  run as `KILLED` and deletes the job's temporary folder. Closing the app stops running jobs.
+  Jobs of external engines cannot be paused (`TrainingJob.can_pause`).
 
 #### `worker.py`
 
@@ -623,6 +711,9 @@ avoid Windows spawn pickling issues.
 - **Registry helpers:** `get_all_runs`, `get_model_registry`,
   `register_model_from_run`, `get_registered_models`, `get_model_details`,
   `load_registered_model`, `get_run_details`, `get_model_signature`.
+- **`ExternalEngineModel`:** what `load_registered_model` returns for an external engine: the
+  MLflow model behind `predict` / `predict_proba` / `classes_`, with rows converted to the types
+  the model was trained on.
 - Includes a `RunInfo` `run_uuid` / `run_id` monkeypatch for compatibility.
 
 #### `telemetry.py` — `TelemetryStore`
@@ -641,7 +732,7 @@ avoid Windows spawn pickling issues.
 #### `deploy/hf_deploy.py` — `deploy_to_huggingface`
 
 `deploy_to_huggingface(model_path, repo_id, token, private,
-model_card_data)` creates the repository, uploads files/folders, and
+model_card_data, engine)` creates the repository, uploads files/folders, and
 generates a model card. A stub `test_inference_hf()` is also provided.
 Used from the Registry & Deploy section of the GUI.
 
@@ -673,6 +764,7 @@ SHAP-based model explanations, used by `classical.py` to produce SHAP plots.
 | `theme.py` | `apply_theme()` injects the dark design system CSS. |
 | `sidebar.py` | `render_sidebar()`: section picker, system counters, active dataset, DagsHub connection, tracking URI. Shows the version from `src.__version__`. |
 | `components.py` | Wizard header and progress widgets, colored training logs, `prepare_multi_dataset`. |
+| `external.py` | Wizard controls of the external engines, what is still missing before a job can be submitted, and the tables that compare jobs on the same holdout. |
 | `sections/overview.py` | Overview dashboard. |
 | `sections/data.py` | Data upload and catalog, data preview, drift analysis between two dataset versions. |
 | `sections/automl.py` | The wizard-style AutoML pipeline for tabular and vision tasks (the largest module). |
@@ -715,6 +807,8 @@ engine) and the specialized engines:
 | `object_detection` | vision | Faster R-CNN ResNet50-FPN trained from a COCO JSON | precision / recall / F1 at IoU 0.5 (`val_acc` carries the F1) |
 | `pose_estimation` | vision | Keypoint R-CNN trained from a COCO keypoints JSON | PCK (`val_acc` carries it), plus precision / recall / F1 at IoU 0.5 |
 | Reinforcement learning | RL engine | PPO, DQN, A2C, SAC, TD3 (online, stable-baselines3); d3rlpy algorithms (offline) | episode reward metrics |
+
+The table above is the Studio's own engine. The external engines cover part of it, see 6.1.
 
 - **Prediction intervals:** `quantile_hgb` (HistGradientBoosting, `loss='quantile'`) and
   `quantile_gbm` (LightGBM, `objective='quantile'`) fit three models - lower quantile,
@@ -770,6 +864,63 @@ Additional cross-cutting capabilities:
       `max_features` vocabulary cap (auto-reduced when several text
       columns are present), `stop_words` toggle with `language`
       selection, and `sublinear_tf` for TF-IDF.
+
+### 6.1 External AutoML engines
+
+In step 3 of the AutoML wizard, choose *External AutoML engine* as the model source and then the
+engine. Image tasks offer the same choice in the Vision Studio.
+
+| Engine | Tabular | Text | Text + image + table | Images | Forecast | Needs |
+|---|---|---|---|---|---|---|
+| **AutoGluon** | classification, regression, `multi_label`, `multi_task`, `multi_regression` | classification, regression | classification, regression | `image_classification`, `image_multi_label` | — | — |
+| **FLAML** | the same five, plus ranking | — | — | — | yes | — |
+| **H2O AutoML** | classification, regression | — | — | — | — | a Java runtime |
+| **Lale** | classification, regression | — | — | — | — | — |
+
+**How a job runs**
+
+- The engine receives the raw columns chosen in step 1 and does its own preprocessing. The
+  Studio's preprocessing, model selection and tuning steps are skipped.
+- A holdout is set aside first and never reaches the engine. `holdout_metrics` scores every
+  engine on it. The Experiments page shows *Same holdout* tables for jobs trained on the same
+  dataset with the same split, the Studio's jobs included.
+- The run, the metrics, the leaderboard, a notebook and the model go to MLflow. The model can be
+  registered, used in the inference playground and the What-If page, served with the local
+  service, exported as an API bundle and pushed to the Hugging Face Hub.
+
+**Engine notes**
+
+- **AutoGluon:** the quality preset applies to tables. Text, image and mixed data fine-tune a
+  pretrained model, downloaded from the Hugging Face Hub on first use. On Windows and macOS the
+  training data is loaded in the training process, because starting loader processes there costs
+  more than it saves.
+- **FLAML:** forecasting predicts the whole horizon from the dates (multi-step), while the Studio's
+  own forecasters predict one step from recent values. Their scores answer different questions.
+  It needs one row per date. Ranking needs the column that identifies each query and integer
+  relevance grades.
+- **H2O AutoML:** each job starts its own Java cluster (`H2O_MAX_MEMORY`). A trained model also
+  needs Java to predict: loading it starts a local cluster (`H2O_SERVING_MEMORY`) inside the
+  serving process. H2O's portable format (MOJO) is not used, because exporting it is reserved to
+  H2O's paid edition since 3.46.0.12. The version is fixed at 3.46.0.12, since 3.48 asks for a
+  licence to train.
+- **Lale:** searches a scaler or PCA followed by a linear model or a random forest. The time budget
+  bounds a small number of evaluations: 5, or 10 from 300 seconds on.
+
+**Limits**
+
+- No pause and resume, no semi-supervised training, no ONNX export, no SHAP explanation and no
+  stability analysis for these models. Image classifiers have an occlusion map in the inference
+  playground instead.
+- The training budget covers the search. Preparing the data, scoring and saving come on top.
+- Loading a registered model runs code stored with it, for these engines and for scikit-learn
+  pipelines. Load only models you trained or trust.
+
+**Coming from Multi-AutoML-Interface**
+
+- Not carried over: PyCaret and TPOT (no version of either works with the packages the other
+  engines need on Python 3.13), AutoKeras, and AutoGluon's time-series predictor. Forecasting is
+  covered by FLAML and by the Studio's own models.
+- Its runs are stored in `mlruns/` files and are not imported into the Studio's `mlflow.db`.
 
 ---
 
@@ -869,7 +1020,8 @@ Test configuration lives in `pyproject.toml` (`[tool.pytest.ini_options]`,
 `[tool.coverage.run]`). Run the suite with:
 
 ```bash
-pytest                                   # whole suite
+pytest                                   # unit and interface tests
+pytest -m engine                         # trains and serves every external engine (slow)
 pytest --cov --cov-report=term-missing   # with coverage (pytest-cov)
 ruff check .                             # correctness lint, same as the CI lint job
 ```
@@ -878,6 +1030,10 @@ ruff check .                             # correctness lint, same as the CI lint
 temporary `file:///` store for every test, keeping the real
 `sqlite:///mlflow.db` untouched. Tests that import the API need
 `API_SECRET_KEY` (the API tests set it themselves).
+
+The tests marked `engine` are left out of a plain `pytest` run. They train a real model for every
+row of the engine catalog, reload it from MLflow and predict with it. They skip the engines that
+are not installed, need Java for H2O, and download pretrained models for AutoGluon.
 
 ### Test coverage by file
 
@@ -909,7 +1065,10 @@ temporary `file:///` store for every test, keeping the real
 | `test_streamlit_sections.py` | every one of the 8 sections renders on a fresh session through `AppTest`; the router and the sidebar offer the same labels |
 | `test_reflex_services.py` | asserts the legacy Reflex module is gone |
 | `test_interface_simulation_unified.py` | unittest-based unified interface simulation |
-| `test_docs_consistency.py` | versions, Python version, pinned packages, test/module/workflow lists, API routes, environment variables, RL environments and task types stated in the docs match the code |
+| `test_external_support.py` | external engines without training: catalog, holdout metrics and fingerprint, input types, image archives, registry and API bundle, occlusion map, wizard, comparison tables, notebooks, jobs ending with the app |
+| `test_external_engines.py` | marker `engine`: every catalog row trains, logs, reloads and predicts; cancelling H2O ends its Java process |
+| `test_vuln_exceptions.py` | the audit's tolerated advisories still match the locks, the caps behind them still exist, and both locks satisfy `pyproject.toml` |
+| `test_docs_consistency.py` | versions, Python version, pinned packages, external engines, test/module/workflow lists, API routes, environment variables, RL environments and task types stated in the docs match the code |
 
 ---
 
@@ -924,18 +1083,25 @@ temporary `file:///` store for every test, keeping the real
   caching, a cache of `~/.cache/huggingface`, `pip install -r requirements.txt`,
   then `pytest --cov ... tests/` with `API_SECRET_KEY=ci-test-key`. The
   `coverage.xml` report is uploaded as an artifact (7 days).
+- **`engines` job:** on pull requests and on pushes to `main` / `master`, with Java 17 and a
+  90-minute timeout: `pytest -m engine`.
+- **`audit` job:** `pip-audit` on `requirements.txt` and `requirements-lite.txt`, and
+  `npm audit --audit-level=high`. An advisory that cannot be fixed is a row of
+  `.github/vuln-exceptions.json` with its reason and what would remove it. A row stops applying
+  when the pinned version changes.
 - **`compose` job:** `docker compose config --quiet` validates `docker-compose.yml`.
 
 ### 10.2 `build-electron.yml` ("Build Desktop App")
 
 - **Triggers:** pushes to `main` / `master` plus `workflow_dispatch`.
 - **Matrix:** windows-latest, macos-latest, ubuntu-latest.
-- **Steps:** Node.js 22 with npm cache, `npm install` (retried three times), then
-  `npm run dist -- --win` / `--mac` / `--linux` (`GH_TOKEN` provided on macOS).
+- **Steps:** Node.js 22 with npm cache, Python 3.13 with `uv`, `npm install` (retried three
+  times), then `npm run dist -- --win` / `--mac` / `--linux` (`GH_TOKEN` provided on macOS).
+- **Check:** the packaged Python has to import the packaged AutoML section.
 - **Signing:** optional, through the `WIN_CSC_*` / `MAC_CSC_*` repository secrets
   (see 4.6); unsigned otherwise.
 - **Artifacts:** uploads `dist/*.exe`, `dist/*.dmg`, or `dist/*.AppImage`
-  named `automlops-studio-<os>` with 7-day retention.
+  named `automlops-studio-<os>` with 3-day retention.
 
 ### 10.3 `release.yml` ("Release")
 
@@ -945,8 +1111,17 @@ temporary `file:///` store for every test, keeping the real
   variables, never interpolated into scripts), build the same three installers
   with the same optional signing secrets, and publish a GitHub Release with notes
   generated from `git log`.
-- The installers bundle the Electron shell and app source only; Python with
-  `requirements.txt` must already be installed on the target machine.
+- The installers bring their own Python (see 4.6). The workflow fails if one of them exceeds
+  the 2 GiB GitHub accepts for a release file.
+
+### 10.4 `security-bump.yml` ("Security bump")
+
+- **Triggers:** Mondays and Thursdays, or manual dispatch.
+- **Steps:** `python scripts/update_locks.py --fix-audit`, then a pull request with the pins that
+  moved and the packages still exposed. It never merges.
+- Opening the pull request requires the repository setting *Allow GitHub Actions to create and
+  approve pull requests*. GitHub does not start CI on a pull request opened this way: close and
+  reopen it.
 
 ---
 
@@ -958,8 +1133,8 @@ The root `Dockerfile`:
 
 - Base image `python:3.13-slim`.
 - Installs system packages `build-essential`, `libgomp1`, `libgl1`,
-  `libglib2.0-0`, and `curl`.
-- Installs `requirements.txt`, runs as a non-root user (uid/gid 1000), and
+  `libglib2.0-0`, `curl`, and `default-jre-headless` (for H2O).
+- Installs `requirements.txt`, or the file given in the `REQUIREMENTS` build argument, runs as a non-root user (uid/gid 1000), and
   creates `mlruns/`, `data_lake/`, and `models/`.
 - `EXPOSE 7860`; CMD runs Streamlit on port 7860 (Hugging Face Spaces
   convention). A `HEALTHCHECK` probes `/_stcore/health`.
@@ -967,6 +1142,9 @@ The root `Dockerfile`:
 ```bash
 docker build -t automlops-studio .
 docker run -p 7860:7860 --env-file .env automlops-studio
+
+# smaller image, without AutoGluon, H2O and Lale
+docker build --build-arg REQUIREMENTS=requirements-lite.txt -t automlops-studio:lite .
 ```
 
 ### 11.2 Docker Compose
@@ -984,7 +1162,7 @@ after inactivity).
 ### 11.4 Hugging Face Hub model deployment (from the GUI)
 
 The Registry & Deploy section calls `deploy_to_huggingface(model_path,
-repo_id, token, private, model_card_data)` from `src/deploy/hf_deploy.py`,
+repo_id, token, private, model_card_data, engine)` from `src/deploy/hf_deploy.py`,
 which creates the Hub repository, uploads the model files, and generates a
 model card.
 
@@ -1016,8 +1194,10 @@ limit or metrics, so put it behind your own gateway if it is exposed.
 | `/health/ready` returns `503` | Missing API key or no model loaded | Check the detail object's `has_api_key` / `model_loaded` flags |
 | `mlflow ui` shows no experiments | Launched without the backend store URI | Use `mlflow ui --backend-store-uri sqlite:///mlflow.db --default-artifact-root mlruns --port 5000` |
 | LunarLander / BipedalWalker missing from the RL environment list | Box2D is not installed | `pip install box2d` (needs a C++ toolchain and SWIG where no wheel exists) |
-| Very slow / huge install | `requirements.txt` pins ~240 packages including PyTorch | Expected; allow several GB of disk and a stable connection, or use the extras in `pyproject.toml` |
-| Electron window shows the error page | Python or Streamlit not available, or the server did not answer in time | Read the reason on the page; install `requirements.txt` into `venv/` or set `AUTOMLOPS_PYTHON` |
+| Very slow / huge install | `requirements.txt` has every engine and PyTorch | Expected; allow several GB of disk and a stable connection, or use `requirements-lite.txt` |
+| An engine is missing from the wizard | It is not installed, or H2O found no Java | The wizard shows the reason under the engine list; install the extra or a Java runtime and restart the app |
+| An H2O model does not load in the API bundle | No Java on the machine that serves it | Install a Java runtime, or use the bundle's Dockerfile, which includes one |
+| Electron window shows the error page | Python or Streamlit not available, or the server did not answer in time | Read the reason on the page. Installed app: install it again. Source code: install `requirements.txt` into `venv/` or set `AUTOMLOPS_PYTHON` |
 | `git` says `detected dubious ownership` | The folder belongs to another Windows user | `git config --global --add safe.directory <path>` |
 
 ### 12.2 Known limitations
@@ -1034,12 +1214,17 @@ limit or metrics, so put it behind your own gateway if it is exposed.
   (support/confidence/lift), not Apriori/FP-Growth.
 - **Detection metrics:** object detection and pose report precision / recall / F1 at a
   single IoU of 0.5 (and PCK), not COCO mAP.
-- **Desktop installers do not bundle Python** and are unsigned unless signing secrets are
-  configured (see 4.6).
+- **Desktop installers** carry the Studio's engine and FLAML only, and are unsigned unless
+  signing secrets are configured (see 4.6).
+- **External engines** have their own limits, listed in [6.1](#61-external-automl-engines).
+- **Known advisories without a fix here:** `.github/vuln-exceptions.json` lists them. In 6.0.0 they
+  are Pillow 12.3.0 (AutoGluon does not accept 13) and H2O 3.46.0.12 (no fixed release) in
+  `requirements.txt`, and setuptools 81 (Featuretools and AutoGluon need `pkg_resources`) in both
+  locks.
 - **Rate limiting is in memory**, per process; use a gateway for multi-worker
   deployments. The exported API bundle has no authentication.
 - **`AutoMLTrainer` and the AutoML wizard are still large modules** (`classical.py`
-  about 3,500 lines, `sections/automl.py` about 1,800); splitting them further would
+  about 3,500 lines, `sections/automl.py` about 1,900); splitting them further would
   need the shared wizard state and trainer internals to be separated first.
 - **Ruff only enforces correctness rules** (syntax errors, undefined or shadowed
   names, redefinitions, malformed literals). Unused imports and variables, bare

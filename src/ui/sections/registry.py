@@ -243,6 +243,11 @@ loaded_model = mlflow.pyfunc.load_model("models:/{selected_model_name}/{selected
                 if test_img:
                     st.image(test_img, caption="Input Data", width=300)
                     if is_external_model:
+                        show_map = st.checkbox(
+                            "Show the regions that matter", key="deploy_cv_map",
+                            help="Covers the image patch by patch and measures how much the predicted class loses. "
+                                 "It scores 65 images, so it takes longer. Single-label models only.",
+                        )
                         if st.button("🔍 Analyze Image", type="primary", key="deploy_cv_external"):
                             with st.spinner("Invoking Vision Model..."):
                                 try:
@@ -255,6 +260,13 @@ loaded_model = mlflow.pyfunc.load_model("models:/{selected_model_name}/{selected
                                         probabilities = external_model.predict_proba(row)[0]
                                         st.success(f"**Prediction:** {answer}")
                                         st.json({str(name): float(p) for name, p in zip(external_model.classes_, probabilities)})
+                                        if show_map:
+                                            from src.engines.external.saliency import occlusion_map
+                                            overlay, winner, drops = occlusion_map(external_model, test_img.getvalue())
+                                            if drops.max() > 0:
+                                                st.image(overlay, caption=f"Red: regions that support '{winner}'", width=300)
+                                            else:
+                                                st.info("No single region changes this prediction.")
                                     else:
                                         st.json({name: int(value) for name, value in zip(external_model.targets, answer)})
                                 except Exception as e:

@@ -381,3 +381,27 @@ def test_generated_notebooks_are_valid_python(engine, task, extra, tmp_path):
     for cell in nbformat.read(path, as_version=4).cells:
         if cell.cell_type == "code":
             ast.parse(cell.source)
+
+
+def test_occlusion_map_finds_the_region_the_model_looks_at():
+    import io
+
+    from PIL import Image
+
+    from src.engines.external.saliency import occlusion_map
+
+    class LooksAtTopLeft:
+        classes_ = np.array(["other", "red"])
+
+        def predict_proba(self, rows):
+            corner = [np.asarray(Image.open(io.BytesIO(base64.b64decode(v))))[:8, :8].mean(axis=(0, 1)) for v in rows["image"]]
+            red = np.array([c[0] / 255 if c[1] < 100 else 0.1 for c in corner])
+            return np.column_stack([1 - red, red])
+
+    picture = np.zeros((64, 96, 3), dtype="uint8")
+    picture[:, :, 0] = 230
+    buffer = io.BytesIO()
+    Image.fromarray(picture).save(buffer, format="PNG")
+    overlay, winner, drops = occlusion_map(LooksAtTopLeft(), buffer.getvalue())
+    assert winner == "red" and overlay.size == (96, 64)
+    assert drops[0, 0] > 0 and np.count_nonzero(drops) == 1

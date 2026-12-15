@@ -1,15 +1,16 @@
 [project]
 name = "automlops-studio"
-version = "5.12.0"
+version = "6.0.0"
 description = "End-to-end AutoML and MLOps platform: training, tracking, serving, drift monitoring"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Pedro Morato Lahoz" }]
 requires-python = ">=3.13,<3.14"
 
-# Direct dependencies only, as compatible ranges. `requirements.txt` is the frozen,
-# fully-tested lock (what CI, Docker and the desktop app install); this list is for people
-# who want a lighter or custom install:  pip install -e ".[vision]"
+# Direct dependencies only, as compatible ranges, for a custom install: pip install -e ".[vision]"
+# The frozen locks are compiled from this file with scripts/update_locks.py: requirements.txt
+# (CI, Docker) has everything, requirements-lite.txt (desktop app) leaves out AutoGluon, H2O
+# and Lale.
 dependencies = [
     "numpy>=2.3,<3",
     "pandas>=2.3,<3",
