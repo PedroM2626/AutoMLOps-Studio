@@ -39,7 +39,7 @@ One of the most confusing concepts for beginners is why data needs to be split m
 - **Test Split (Global Holdout)**: The "final exam". This data is isolated entirely at the beginning of the pipeline. The model only sees it **once**, at the very end, providing an unbiased, real-world performance metric free of Data Leakage.
 
 ### 2. Preventing Data Leakage
-The platform strictly handles preprocessing (like scaling, imputation, or SMOTE) inside Scikit-Learn pipelines. This ensures that transformations are fitted *only* on training data and applied safely to validation/test sets, preventing future information from leaking into the training phase.
+Scaling, imputation, encoding and vectorization are fitted *only* on the training split and then applied to the test split, so the final score contains no information from the test rows. One simplification to know about: the cross-validation folds used during tuning share that preprocessing, which is another reason to trust the test score and not the validation score. (`strict_cv` in the job configuration refits it in every fold. The interface does not expose it.)
 
 ### 3. Model Telemetry & Data Drift
 Models degrade over time. By serving the model via the FastAPI endpoint, all incoming predictions and inputs are logged to a SQLite telemetry store. The system uses these logs to simulate and detect **Data Drift**, showing students what happens when real-world distributions shift away from the original training data.
@@ -322,7 +322,7 @@ Spins up three services; the dashboard and the API have a health check. They rea
 - **Serving API (FastAPI)**: `http://localhost:8000`
 - **MLflow UI**: `http://localhost:5000`
 
-The image has every engine and the Java runtime H2O needs. For a smaller image, build it with the light lock: `docker build --build-arg REQUIREMENTS=requirements-lite.txt .`
+The image has every engine and the Java runtime H2O needs. It takes about 13 GB of disk. For a smaller image, build it with the light lock: `docker build --build-arg REQUIREMENTS=requirements-lite.txt .`
 
 ### 🤗 Hugging Face Spaces
 The project `Dockerfile` follows the HF Spaces convention: the container serves the Streamlit app on port **7860**, which is how the [live Space](https://huggingface.co/spaces/PedroM2626/AutoMLOps-Studio) is deployed. Pushing this repo to a Space (Docker SDK) is all that is required.
