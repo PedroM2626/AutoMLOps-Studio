@@ -179,23 +179,23 @@ Supporting packages:
 
 | Package | Version |
 |---|---|
-| streamlit | 1.54.0 |
-| fastapi | 0.121.2 |
-| uvicorn | 0.38.0 |
-| mlflow | 3.16.1 |
-| optuna | 4.7.0 |
+| streamlit | 1.68.0 |
+| fastapi | 0.168.1 |
+| uvicorn | 0.57.0 |
+| mlflow | 3.18.1 |
+| optuna | 5.1.0 |
 | scikit-learn | 1.7.2 |
-| xgboost | 3.1.1 |
-| lightgbm | 4.6.0 |
-| catboost | 1.2.8 |
-| torch | 2.9.1 |
-| torchvision | 0.24.1 |
-| transformers | 4.57.1 |
-| stable_baselines3 | 2.7.0 |
-| gymnasium | 1.2.3 |
-| d3rlpy | 2.3.0 |
-| shap | 0.50.0 |
-| pytest | 8.3.4 |
+| xgboost | 3.4.1 |
+| lightgbm | 4.7.0 |
+| catboost | 1.2.10 |
+| torch | 2.13.0 |
+| torchvision | 0.28.0 |
+| transformers | 5.14.1 |
+| stable_baselines3 | 2.9.2 |
+| gymnasium | 1.4.0 |
+| d3rlpy | 2.8.0 |
+| shap | 0.54.1 |
+| pytest | 9.2.0 |
 
 ### 3.2 Install Steps
 
