@@ -193,11 +193,12 @@ Supporting packages:
   workflows use it).
 - A **Java runtime** is only required for H2O AutoML (found on `PATH` or through
   `JAVA_HOME`). The Docker image and the dev container include one.
-- macOS needs version 14 or newer on Apple Silicon, because `onnxruntime` publishes no
-  wheel for anything older, plus `brew install libomp` for XGBoost and LightGBM.
+- macOS needs an Apple Silicon Mac with version 14 or newer, because `onnxruntime` publishes
+  no wheel for anything older, plus `brew install libomp` for XGBoost and LightGBM. Intel Macs
+  are not supported: several pinned packages no longer publish builds for them.
 - `requirements.txt` is the frozen lock with every engine and the test tools; CI and Docker
   install it. `requirements-lite.txt` leaves out AutoGluon, H2O, Lale and the test tools;
-  the desktop installers carry it. Both are valid on Windows, Linux and macOS, and on Windows
+  the desktop installers carry it. Both resolve on Windows, Linux and Apple Silicon macOS, and on Windows
   they bring the CPU build of PyTorch. `pyproject.toml` lists only the direct
   dependencies as compatible ranges, with extras for custom installs (see 3.2).
 

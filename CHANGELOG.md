@@ -25,8 +25,8 @@ this project, with its git history.
 ### Changed
 - **The desktop installers bring their own Python**, with the packages of `requirements-lite.txt`.
   The installed app keeps its data in a per-user folder instead of its installation folder.
-- Both locks are valid on Windows, Linux and macOS. `transformers` moved to version 5. macOS needs
-  version 14 or newer on Apple Silicon.
+- Both locks resolve on Windows, Linux and Apple Silicon macOS (14 or newer). Intel Macs are not
+  supported. `transformers` moved to version 5.
 - Cancelling a job ends every process it started and marks its MLflow run as killed. Closing the
   app stops running jobs.
 - Links in the desktop app open in the system browser.

@@ -261,10 +261,10 @@ def stop_local_service(handle: dict) -> None:
         if sys.platform == "win32":
             # Inside a venv, python.exe is a launcher that starts the real interpreter as a
             # child; terminating only the launcher left uvicorn listening on its port.
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                capture_output=True, check=False,
-            )
+            # Waiting for the child too matters: it may hold the port a moment longer.
+            from src.tracking.manager import terminate_process_tree
+
+            terminate_process_tree(process.pid)
         else:
             process.terminate()
         try:

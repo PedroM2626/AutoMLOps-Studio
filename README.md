@@ -254,7 +254,7 @@ For a custom install, `pyproject.toml` defines extras on top of the core: `pip i
 
 Platform notes:
 - **H2O AutoML** needs a Java runtime, found on `PATH` or through `JAVA_HOME`. The other engines do not.
-- **macOS** needs version 14 or newer on Apple Silicon (an `onnxruntime` requirement), and `brew install libomp`.
+- **macOS** needs an Apple Silicon Mac with version 14 or newer, and `brew install libomp`. Intel Macs are not supported: several pinned packages no longer publish builds for them.
 - **Windows** gets the CPU build of PyTorch from these locks.
 
 2. **Create your environment file** (mandatory for the serving API):
