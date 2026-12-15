@@ -41,7 +41,16 @@ DEFAULT_METRIC = {
 
 
 def build_schema(frame: pd.DataFrame) -> list[dict]:
-    return [{"name": str(name), "kind": serving_model.column_kind(frame[name])} for name in frame.columns]
+    """Name and type of each feature. Short category lists are kept too, for the What-If form."""
+    schema = []
+    for name in frame.columns:
+        column = {"name": str(name), "kind": serving_model.column_kind(frame[name])}
+        if column["kind"] == "string":
+            values = frame[name].dropna().astype(str).unique()
+            if len(values) <= 30 and len(values) < len(frame) / 2 and max(map(len, values)) <= 80:
+                column["values"] = sorted(values)
+        schema.append(column)
+    return schema
 
 
 def _image_frames(config: dict) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
@@ -144,6 +153,16 @@ def prepare(config: dict, work_dir: str) -> tuple[TrainSpec, pd.DataFrame | None
         text_columns=text_columns, image_columns=image_columns,
     )
     return spec, test, schema
+
+
+def _holdout_id(config: dict, spec: TrainSpec, test: pd.DataFrame | None) -> str | None:
+    """Same formula as the Studio engine, on the rows as the wizard split them."""
+    if spec.data_type != catalog.IMAGE:
+        return holdout_signature(config.get("test_df"), config.get("target"))
+    # Paths change with every job's working folder; the place inside the archive does not.
+    names = test[images.IMAGE_COLUMN].map(lambda path: os.path.relpath(path, config["image_dir"]))
+    return holdout_signature(test.assign(**{images.IMAGE_COLUMN: names}),
+                             [str(config.get("image_archive")), *spec.targets])
 
 
 def _plain(value):
@@ -300,9 +319,11 @@ def run_external_job(config: dict, log, status_queue) -> None:
     started = time.time()
     try:
         log(f"[JOB] Preparing data for {label}")
+        if config.get("image_archive"):
+            config = {**config, "image_dir": images.extract_archive(config["image_archive"],
+                                                                     os.path.join(base_dir, "images"))}
         spec, test, schema = prepare(config, work_dir)
-        holdout_id = holdout_signature(config.get("test_df") if spec.data_type != catalog.IMAGE else test,
-                                       config.get("target"))
+        holdout_id = _holdout_id(config, spec, test)
         mlflow.set_experiment(experiment)
         with mlflow.start_run(run_name=f"{engine}_{spec.task}") as run:
             run_id = run.info.run_id

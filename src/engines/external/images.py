@@ -19,6 +19,7 @@ def extract_archive(archive_path: str, destination: str) -> str:
     the destination.
     """
     root = os.path.realpath(destination)
+    os.makedirs(root, exist_ok=True)
     with zipfile.ZipFile(archive_path) as archive:
         for member in archive.infolist():
             if member.is_dir() or not member.filename.lower().endswith(IMAGE_EXTENSIONS):

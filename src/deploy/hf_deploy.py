@@ -9,7 +9,8 @@ def deploy_to_huggingface(
     repo_id: str,
     token: str,
     private: bool = False,
-    model_card_data: Optional[Dict[str, Any]] = None
+    model_card_data: Optional[Dict[str, Any]] = None,
+    engine: str = "studio",
 ) -> str:
     """
     Deploys a local model file (or directory) to Hugging Face Hub.
@@ -45,7 +46,7 @@ language: en
 license: mit
 tags:
 - automl
-- scikit-learn
+- {"scikit-learn" if engine == "studio" else engine}
 - generated-by-automlops-studio
 ---
 

@@ -94,6 +94,9 @@ loaded_model = mlflow.pyfunc.load_model("models:/{selected_model_name}/{selected
                 if st.button("🧊 Download as ONNX", use_container_width=True):
                     with st.spinner("Converting to ONNX..."):
                         try:
+                            if ((model_details or {}).get("tags") or {}).get("external_engine") == "true":
+                                raise ValueError("this model comes from an external engine, and ONNX export only "
+                                                 "covers models of the Studio engine. Use the API bundle instead")
                             from mlflow.sklearn import load_model as ml_load_skl
                             from src.engines.classical import export_model_to_onnx
                             from src.tracking.mlflow import get_model_signature
@@ -164,6 +167,7 @@ loaded_model = mlflow.pyfunc.load_model("models:/{selected_model_name}/{selected
 
             # Use model tags to determine task type
             is_cv = False
+            is_external_model = False
             task_type = 'unknown'
             try:
                 from mlflow.tracking import MlflowClient
@@ -175,6 +179,7 @@ loaded_model = mlflow.pyfunc.load_model("models:/{selected_model_name}/{selected
                 tags = run_info.data.tags
                 is_cv = tags.get("is_cv", "false") == "true"
                 task_type = tags.get("task_type", "unknown")
+                is_external_model = tags.get("external_engine") == "true"
             except Exception:
                 pass
 
@@ -217,8 +222,13 @@ loaded_model = mlflow.pyfunc.load_model("models:/{selected_model_name}/{selected
                         if st.button("🏃 Run Batch Inference", type="primary"):
                             with st.spinner("Processing batch..."):
                                 loaded_model = load_registered_model(selected_model_name, selected_version)
-                                preds = loaded_model.predict(df_test)
-                                df_test['prediction'] = preds
+                                preds = np.asarray(loaded_model.predict(df_test))
+                                if preds.ndim == 2 and preds.shape[1] > 1:
+                                    names = getattr(loaded_model, "targets", None) or range(preds.shape[1])
+                                    for position, name in enumerate(names):
+                                        df_test[f'prediction_{name}'] = preds[:, position]
+                                else:
+                                    df_test['prediction'] = preds.ravel()
                                 st.success("Batch Processing Complete!")
                                 st.dataframe(df_test, use_container_width=True)
 
@@ -232,7 +242,24 @@ loaded_model = mlflow.pyfunc.load_model("models:/{selected_model_name}/{selected
                 test_img = st.file_uploader("Upload an Image", type=["jpg", "jpeg", "png"], key="deploy_cv_image")
                 if test_img:
                     st.image(test_img, caption="Input Data", width=300)
-                    if st.button("🔍 Analyze Image", type="primary"):
+                    if is_external_model:
+                        if st.button("🔍 Analyze Image", type="primary", key="deploy_cv_external"):
+                            with st.spinner("Invoking Vision Model..."):
+                                try:
+                                    import base64
+                                    import pandas as pd
+                                    external_model = load_registered_model(selected_model_name, selected_version)
+                                    row = pd.DataFrame({"image": [base64.b64encode(test_img.getvalue()).decode()]})
+                                    answer = external_model.predict(row)[0]
+                                    if hasattr(external_model, "predict_proba"):
+                                        probabilities = external_model.predict_proba(row)[0]
+                                        st.success(f"**Prediction:** {answer}")
+                                        st.json({str(name): float(p) for name, p in zip(external_model.classes_, probabilities)})
+                                    else:
+                                        st.json({name: int(value) for name, value in zip(external_model.targets, answer)})
+                                except Exception as e:
+                                    st.error(f"Vision Inference Error: {e}")
+                    elif st.button("🔍 Analyze Image", type="primary"):
                         with st.spinner("Invoking Vision Model..."):
                             try:
                                 import torch

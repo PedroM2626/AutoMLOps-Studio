@@ -28,7 +28,7 @@ def render():
             model = load_registered_model(selected_model)
             if model is None:
                 st.error(
-                    f"Could not load '{selected_model}' from the registry as a scikit-learn model, "
+                    f"Could not load '{selected_model}' from the registry, "
                     "so it cannot be simulated here."
                 )
 
@@ -39,11 +39,21 @@ def render():
             cols = st.columns(3)
             col_idx = 0
 
+            # External engines say which values a text column was trained on, so nothing is guessed.
+            engine_columns = {column["name"]: column for column in (getattr(model, "manifest", None) or {}).get("features", [])}
+
             for input_col in signature.inputs:
                 name = input_col.name
                 type_name = input_col.type.name.lower() if hasattr(input_col.type, 'name') else str(input_col.type).lower()
                 with cols[col_idx % 3]:
-                    if "float" in type_name or "double" in type_name:
+                    choices = engine_columns.get(name, {}).get("values")
+                    if choices:
+                        inputs[name] = st.selectbox(name, choices)
+                    elif "bool" in type_name:
+                        inputs[name] = st.checkbox(name)
+                    elif engine_columns.get(name, {}).get("kind") == "datetime":
+                        inputs[name] = str(st.date_input(name))
+                    elif "float" in type_name or "double" in type_name:
                         inputs[name] = st.number_input(name, value=0.0)
                     elif "int" in type_name or "long" in type_name:
                         inputs[name] = st.number_input(name, value=0, step=1)
@@ -74,6 +84,8 @@ def render():
                         from src.utils.explainers import build_waterfall
                         st.markdown("#### 💡 SHAP Local Explanation")
                         try:
+                            if engine_columns:
+                                raise TypeError("external engine models are not explained here")
                             explainer = shap.TreeExplainer(model)
                             raw_values = explainer.shap_values(input_df)
                             # Regression returns (rows, features); classification adds an output
