@@ -226,6 +226,32 @@ function bundleLibomp(interpreterExe) {
     console.log(`Bundled OpenMP runtime: ${path.relative(OUT_DIR, target)} (from ${source})`);
 }
 
+// Torch nests third-party licence files so deep that the installed app would exceed the 260
+// characters Windows allows. Those files move up to the package's licenses folder, where the
+// old location becomes part of the name.
+function shortenPaths(base, limit = 140) {
+    const walk = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+                walk(full);
+                continue;
+            }
+            const marker = `${path.sep}licenses${path.sep}`;
+            const at = full.indexOf(marker);
+            if (path.relative(base, full).length <= limit || at === -1) continue;
+            const inside = full.slice(at + marker.length);
+            const id = crypto.createHash('sha256').update(inside).digest('hex').slice(0, 8);
+            const name = `${id}_${inside.split(path.sep).slice(-3).join('_')}`;
+            fs.renameSync(full, path.join(full.slice(0, at + marker.length), name));
+            for (let parent = dir; fs.readdirSync(parent).length === 0; parent = path.dirname(parent)) {
+                fs.rmdirSync(parent);
+            }
+        }
+    };
+    walk(base);
+}
+
 function main() {
     const force = process.argv.includes('--force');
     const digest = requirementsHash();
@@ -242,6 +268,9 @@ function main() {
 
     fs.rmSync(OUT_DIR, { recursive: true, force: true });
     const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-runtime-'));
+    // Built in the temporary folder, whose path is short, and copied to runtime/ when it is done:
+    // pip cannot write paths over 260 characters on Windows.
+    const buildDir = path.join(stage, 'r');
 
     console.log(`Installing standalone CPython ${PYTHON_VERSION}...`);
     uv(['python', 'install', PYTHON_VERSION, '--install-dir', stage, '--no-bin']);
@@ -250,19 +279,18 @@ function main() {
     // dereference: on Linux/macOS the interpreter is a symlink into uv's staging
     // directory, and copying the link left runtime/bin/python3 pointing back at the
     // managed tree - uv then reported "externally managed" for a path outside runtime/.
-    fs.cpSync(installed, OUT_DIR, { recursive: true, force: true, dereference: true });
+    fs.cpSync(installed, buildDir, { recursive: true, force: true, dereference: true });
     // Repaired while `installed` is still on disk: the copy can leave bin/python3 dangling, and
     // the source tree is the only place left to get a real binary from.
-    const interpreter = path.relative(OUT_DIR, ensureBundledInterpreter(OUT_DIR, installed));
+    const interpreter = path.relative(buildDir, ensureBundledInterpreter(buildDir, installed));
     console.log(`Interpreter: ${interpreter}`);
-    fs.rmSync(stage, { recursive: true, force: true });
 
     // python-build-standalone ships a PEP 668 marker so system package managers leave it
     // alone. This tree is private to the app and nothing else writes to it, so pip is the
     // right installer here (uv refuses outright to touch an install it managed).
-    for (const marker of findExternallyManagedMarkers(OUT_DIR)) {
+    for (const marker of findExternallyManagedMarkers(buildDir)) {
         fs.rmSync(marker);
-        console.log(`Removed ${path.relative(OUT_DIR, marker)}`);
+        console.log(`Removed ${path.relative(buildDir, marker)}`);
     }
 
     console.log(`Installing ${path.basename(REQUIREMENTS)} into the bundled interpreter...`);
@@ -271,14 +299,14 @@ function main() {
     // for path runtime/bin/python3" for this copied tree on Linux and macOS (Windows still
     // passed), so a payload that must be identical on three platforms cannot depend on the
     // build tool's discovery rules. uv is still what fetches the standalone CPython above.
-    const interpreterExe = path.join(OUT_DIR, interpreter);
+    const interpreterExe = path.join(buildDir, interpreter);
     try {
         run(interpreterExe, ['-m', 'pip', '--version']);
     } catch {
         run(interpreterExe, ['-m', 'ensurepip', '--upgrade', '--default-pip']);
     }
     const { file, extra } = runtimeRequirements();
-    run(interpreterExe, ['-m', 'pip', 'install', '--quiet', '--no-input', '--no-cache-dir', ...extra, '-r', file]);
+    run(interpreterExe, ['-m', 'pip', 'install', '--quiet', '--no-input', ...extra, '-r', file]);
 
     bundleLibomp(interpreterExe);
 
@@ -287,6 +315,10 @@ function main() {
         'import sys; import streamlit, mlflow, torch, xgboost, flaml, pandas, numpy, sklearn; print(sys.version.split()[0])',
     ]);
     console.log(`Import check passed (Python ${probe.trim()}).`);
+
+    shortenPaths(buildDir);
+    fs.cpSync(buildDir, OUT_DIR, { recursive: true, force: true, dereference: true });
+    fs.rmSync(stage, { recursive: true, force: true });
 
     fs.writeFileSync(
         manifestPath,
