@@ -405,3 +405,17 @@ def test_occlusion_map_finds_the_region_the_model_looks_at():
     overlay, winner, drops = occlusion_map(LooksAtTopLeft(), buffer.getvalue())
     assert winner == "red" and overlay.size == (96, 64)
     assert drops[0, 0] > 0 and np.count_nonzero(drops) == 1
+
+
+def test_a_refused_job_leaves_no_working_folder(tmp_path):
+    from queue import Queue
+
+    from src.tracking.manager import _training_worker
+
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    messages = Queue()
+    _training_worker({"type": "external", "engine": "flaml", "task": "no-such-task", "data_type": "tabular",
+                      "work_dir": str(work_dir)}, Queue(), messages, None)
+    assert not work_dir.exists()
+    assert [message["type"] for message in messages.queue] == ["error"]

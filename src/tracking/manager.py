@@ -208,7 +208,11 @@ def _training_worker(config: dict, log_queue, status_queue, pause_event):
 
         if job_type == 'external':
             from src.engines.external.runner import run_external_job
-            run_external_job(config, lambda message: log_queue.put(("log", message)), status_queue)
+            try:
+                run_external_job(config, lambda message: log_queue.put(("log", message)), status_queue)
+            finally:
+                # Also when the job is refused before it starts to work.
+                shutil.rmtree(config.get('work_dir') or '', ignore_errors=True)
 
         elif job_type == 'rl':
             log_queue.put(("log", f"[JOB] Starting RL training for {config.get('env_id')} with {config.get('algorithm')}"))
