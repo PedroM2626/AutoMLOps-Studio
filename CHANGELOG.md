@@ -36,6 +36,11 @@ this project, with its git history.
   Values stored by earlier versions are wrong.
 - The wizard could train on the rows of the previous dataset after another one was selected.
 - Pushing a model to the Hugging Face Hub and exporting to ONNX from Experiments failed every time.
+- A model registered from Experiments was missing from What-If and from the counters for up to
+  five minutes.
+- The experiment comparison chart added up the scores of jobs whose names start the same.
+- Every new job loaded and drew the whole interface in its own process before training, which added
+  many seconds to its start on Windows and macOS.
 - The exported API rejected whole numbers and empty values in decimal columns.
 - The desktop app did not start from a folder with a space in its path.
 - Text models of Multi-AutoML-Interface trained but could not be loaded again.

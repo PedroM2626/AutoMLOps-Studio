@@ -4,6 +4,7 @@ import os
 from src.ui.common import (
     TrainingJobManager,
     get_cached_all_runs,
+    get_cached_registered_models,
     get_cached_run_details,
     register_model_from_run,
     st,
@@ -95,7 +96,8 @@ def render():
         completed_with_score = [j for j in jobs if j.best_score is not None]
         if len(completed_with_score) >= 2:
             comp_df = pd.DataFrame([
-                {"Experiment": j.name[:25], "Best Score": j.best_score, "Task": j.config.get('task','?'),
+                # The id keeps two jobs with the same name apart: one shared label would add their scores up.
+                {"Experiment": f"{j.name} ({j.job_id[:4]})", "Best Score": j.best_score, "Task": j.config.get('task','?'),
                  "Metric": j.config.get('optimization_metric','?')}
                 for j in sorted(completed_with_score, key=lambda x: x.best_score, reverse=True)
             ])
@@ -551,6 +553,7 @@ def render():
                             with st.spinner("Registering..."):
                                 success = register_model_from_run(job.mlflow_run_id, reg_name)
                             if success:
+                                get_cached_registered_models.clear()  # or the other pages miss it for minutes
                                 st.success(f"✅ Model **{reg_name}** registered! Check the **Model Registry & Deploy** tab.")
                             else:
                                 st.error("Registration failed. Ensure the run has a logged model artifact.")
@@ -641,6 +644,7 @@ def render():
                     reg_name_hist = st.text_input("Registry Name", value=f"model_{run_id_sel[:6]}", key="hist_reg_name")
                     if st.button("Register Selected Run", key="hist_reg_btn"):
                         if register_model_from_run(run_id_sel, reg_name_hist):
+                            get_cached_registered_models.clear()
                             st.success(f"Model {reg_name_hist} registered!")
                             st.rerun()
             else:

@@ -83,29 +83,30 @@ def render():
                         import matplotlib.pyplot as plt
                         from src.utils.explainers import build_waterfall
                         st.markdown("#### 💡 SHAP Local Explanation")
-                        try:
-                            if engine_columns:
-                                raise TypeError("external engine models are not explained here")
-                            explainer = shap.TreeExplainer(model)
-                            raw_values = explainer.shap_values(input_df)
-                            # Regression returns (rows, features); classification adds an output
-                            # axis, so the class has to be picked before plotting.
-                            explanation = build_waterfall(
-                                raw_values,
-                                explainer.expected_value,
-                                input_df.iloc[0],
-                                input_df.columns,
-                                focus_class=1 if prob is not None else None,
-                            )
-                            shap.waterfall_plot(explanation, show=False)
-                            st.pyplot(plt.gcf())
-                            plt.close("all")
-                        except Exception as e:
-                            plt.close("all")
-                            st.info(
-                                "No local SHAP explanation for this model "
-                                f"({type(e).__name__}: {e}). Waterfall plots need a tree-based "
-                                "estimator; other models are explained on the Experiments page."
-                            )
+                        if engine_columns:
+                            st.info("SHAP explanations cover models of the Studio engine only.")
+                        else:
+                            try:
+                                explainer = shap.TreeExplainer(model)
+                                raw_values = explainer.shap_values(input_df)
+                                # Regression returns (rows, features); classification adds an output
+                                # axis, so the class has to be picked before plotting.
+                                explanation = build_waterfall(
+                                    raw_values,
+                                    explainer.expected_value,
+                                    input_df.iloc[0],
+                                    input_df.columns,
+                                    focus_class=1 if prob is not None else None,
+                                )
+                                shap.waterfall_plot(explanation, show=False)
+                                st.pyplot(plt.gcf())
+                                plt.close("all")
+                            except Exception as e:
+                                plt.close("all")
+                                st.info(
+                                    "No local SHAP explanation for this model "
+                                    f"({type(e).__name__}: {e}). Waterfall plots need a tree-based "
+                                    "estimator; other models are explained on the Experiments page."
+                                )
                 except Exception as e:
                     st.error(f"Prediction failed: {e}")
