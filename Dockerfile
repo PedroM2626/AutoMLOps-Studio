@@ -28,6 +28,11 @@ RUN pip install --no-cache-dir -r "$REQUIREMENTS"
 # Copy the rest of the project
 COPY . .
 
+# tini runs as process 1 and collects what a stopped training job leaves behind (H2O's Java)
+RUN apt-get update && apt-get install -y --no-install-recommends tini \
+    && rm -rf /var/lib/apt/lists/*
+ENTRYPOINT ["tini", "--"]
+
 # Create a non-root user and directories with minimal required permissions
 RUN groupadd --gid 1000 appgroup \
     && useradd --uid 1000 --gid appgroup --create-home appuser \

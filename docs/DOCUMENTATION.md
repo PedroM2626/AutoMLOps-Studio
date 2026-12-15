@@ -426,7 +426,8 @@ Build targets per platform (configured in `package.json`, `asar: false`, icon
 
 The installers contain Python 3.13 with `requirements-lite.txt`, which means the Studio's
 engine and FLAML. For AutoGluon, H2O or Lale, set `AUTOMLOPS_PYTHON` to a Python 3.13
-environment with `requirements.txt` installed.
+environment with `requirements.txt` installed. The Windows installer of 6.0.0 measured about
+700 MB, and 2.8 GB once unpacked.
 
 Code signing is optional and off by default. To sign, add the repository
 secrets `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` (a base64 `.pfx` and its

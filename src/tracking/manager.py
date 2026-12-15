@@ -103,21 +103,25 @@ class TrainingJob:
 # Process lifetime
 # ──────────────────────────────────────────────
 def terminate_process_tree(pid: int, timeout: float = 10.0) -> None:
-    """Stop a job and everything it started (H2O's Java cluster, data loader workers)."""
+    """Stop a job and everything it started (H2O's Java cluster, data loader workers).
+
+    The caller still has to join `pid` itself. Waiting for it here would collect its exit
+    status on Linux and macOS, and multiprocessing would then report it alive for ever.
+    """
     import psutil
 
     try:
         root = psutil.Process(pid)
-        # Children are listed first: once the parent is gone they can no longer be found.
-        family = root.children(recursive=True) + [root]
+        # Listed before anything is stopped: once the parent is gone they can't be found.
+        children = root.children(recursive=True)
     except psutil.NoSuchProcess:
         return
-    for process in family:
+    for process in [*children, root]:
         try:
             process.kill()
         except psutil.NoSuchProcess:
             pass
-    psutil.wait_procs(family, timeout=timeout)
+    psutil.wait_procs(children, timeout=timeout)
 
 
 def _exit_with_parent() -> None:
