@@ -1,0 +1,70 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Data Lake (handled by DVC or managed manually)
+data_lake/
+*.csv
+*.xlsx
+*.xls
+
+# MLflow
+mlruns/
+mlflow.db
+
+# Environment
+.venv/
+venv/
+env/
+.env
+
+# Logs
+*.log
+
+# OS generated files
+.DS_Store
+Thumbs.db
+models/
+.dvc/
+*pytest*
+*dvc*
+*.txt*
+!requirements.txt
+!requirements-dev.txt
+!requirements-all.txt
+
+*out*
+*.tsv
+*.json
+!package.json
+!package-lock.json
+# The `*.json` above is about dataset and model artifacts; this one is gate configuration that the
+# audit steps read, and a missing file there stops the nightly.
+!.github/vuln-exceptions.json
+*.jpg
+*.png
+*.jpeg
+*.web
+
+references/*
+
+.states/
+
+*venv*
+
+# Electron & Build artifacts
+node_modules/
+dist/
+*.exe
+*.dmg
+*.AppImage
+convert_utf8.py
+modify_pkg.py
+
+# Written to the working directory by the white-box notebook exporter
+automl_candidate_pipeline_*.ipynb
+.audit-scratch/
+
+# Bundled Python runtime built by scripts/prepare_python_runtime.js for the installers
+runtime/
