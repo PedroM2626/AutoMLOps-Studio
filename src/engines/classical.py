@@ -53,7 +53,7 @@ from sklearn.mixture import GaussianMixture
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.exceptions import ConvergenceWarning
 
-from src.engines.metrics import calculate_c_index, calculate_qini_score  # noqa: F401 (re-exported)
+from src.engines.metrics import calculate_c_index, calculate_qini_score, holdout_metrics  # noqa: F401 (re-exported)
 
 from src.engines.pytorch_forecast import PyTorchTimeSeriesRegressor
 import xgboost as xgb
@@ -3036,75 +3036,20 @@ class AutoMLTrainer:
 
             y_pred = self.best_model.predict(X_test)
             metrics = {}
-            
+
             if self.task_type == 'classification':
-                metrics['accuracy'] = accuracy_score(y_test, y_pred)
-                metrics['balanced_accuracy'] = balanced_accuracy_score(y_test, y_pred)
-                metrics['precision'] = precision_score(y_test, y_pred, average='weighted')
-                metrics['recall'] = recall_score(y_test, y_pred, average='weighted')
-                metrics['f1'] = f1_score(y_test, y_pred, average='weighted')
-                metrics['kappa'] = cohen_kappa_score(y_test, y_pred)
-                metrics['mcc'] = matthews_corrcoef(y_test, y_pred)
-                metrics['confusion_matrix'] = confusion_matrix(y_test, y_pred).tolist()
-                try:
-                    y_prob = self.best_model.predict_proba(X_test)
-                    metrics['roc_auc'] = roc_auc_score(y_test, y_prob, multi_class='ovr')
-                    metrics['log_loss'] = log_loss(y_test, y_prob)
-                except:
-                    metrics['roc_auc'] = 0.5
-                    metrics['log_loss'] = 0.0
-            elif self.task_type == 'multi_label':
-                metrics['subset_accuracy'] = accuracy_score(y_test, y_pred)
-                metrics['f1_micro'] = f1_score(y_test, y_pred, average='micro', zero_division=0)
-                metrics['precision_micro'] = precision_score(y_test, y_pred, average='micro', zero_division=0)
-                metrics['recall_micro'] = recall_score(y_test, y_pred, average='micro', zero_division=0)
-                metrics['hamming_loss'] = hamming_loss(y_test, y_pred)
-            elif self.task_type == 'multi_task':
-                accuracies = []
-                f1s = []
-                # Ensure y_test and y_pred are 2D numpy arrays
-                y_t_arr = np.asarray(y_test)
-                y_p_arr = np.asarray(y_pred)
-                if y_t_arr.ndim == 1:
-                    y_t_arr = y_t_arr.reshape(-1, 1)
-                if y_p_arr.ndim == 1:
-                    y_p_arr = y_p_arr.reshape(-1, 1)
-                for col in range(y_t_arr.shape[1]):
-                    accuracies.append(accuracy_score(y_t_arr[:, col], y_p_arr[:, col]))
-                    f1s.append(f1_score(y_t_arr[:, col], y_p_arr[:, col], average='weighted', zero_division=0))
-                metrics['accuracy'] = float(np.mean(accuracies))
-                metrics['f1'] = float(np.mean(f1s))
-                metrics['hamming_loss'] = float(np.mean([
-                    hamming_loss(y_t_arr[:, c], y_p_arr[:, c]) for c in range(y_t_arr.shape[1])
-                ]))
-            elif self.task_type in ['regression', 'forecast', 'ranking', 'multi_regression']:
-                metrics['rmse'] = np.sqrt(mean_squared_error(y_test, y_pred))
-                metrics['mae'] = mean_absolute_error(y_test, y_pred)
-                metrics['median_ae'] = median_absolute_error(y_test, y_pred)
-                metrics['r2'] = r2_score(y_test, y_pred)
-                metrics['explained_variance'] = explained_variance_score(y_test, y_pred)
-                metrics['mape'] = mean_absolute_percentage_error(y_test, y_pred)
-                if self.task_type == 'multi_regression':
-                    # Per-output breakdown (averaged metrics above use uniform weighting)
-                    y_t_arr = np.asarray(y_test)
-                    y_p_arr = np.asarray(y_pred)
-                    if y_t_arr.ndim == 2 and y_p_arr.ndim == 2:
-                        metrics['n_outputs'] = int(y_t_arr.shape[1])
-                        metrics['per_output_r2'] = [
-                            float(r2_score(y_t_arr[:, c], y_p_arr[:, c])) for c in range(y_t_arr.shape[1])
-                        ]
-                if self.task_type == 'ranking':
+                probabilities = labels = None
+                if hasattr(self.best_model, 'predict_proba'):
                     try:
-                        truth = np.asarray(y_test).ravel()
-                        preds = np.asarray(y_pred).ravel()
-                        shift = min(float(truth.min()), 0.0)
-                        metrics['ndcg'] = float(ndcg_score([truth - shift], [preds - shift]))
-                    except Exception:
-                        metrics['ndcg'] = 0.0
-                try:
-                    metrics['msle'] = mean_squared_log_error(y_test, np.clip(y_pred, 0, None))
-                except:
-                    metrics['msle'] = 0.0
+                        probabilities = self.best_model.predict_proba(X_test)
+                        labels = getattr(self.best_model, 'classes_', np.arange(probabilities.shape[1]))
+                    except Exception as e:
+                        logger.info("No class probabilities for this model (%s); ROC AUC is not reported.", e)
+                metrics = holdout_metrics('classification', y_test, y_pred, probabilities, labels)
+            elif self.task_type in ('multi_label', 'multi_task'):
+                metrics = holdout_metrics(self.task_type, y_test, y_pred)
+            elif self.task_type in ['regression', 'forecast', 'ranking', 'multi_regression']:
+                metrics = holdout_metrics(self.task_type, y_test, y_pred)
                 if hasattr(self.best_model, 'predict_intervals'):
                     # A quantile bundle carries its own band, so report how often the band
                     # actually caught the truth and how wide it had to be to do it.

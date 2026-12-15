@@ -228,6 +228,7 @@ seaborn==0.13.2
 sentence-transformers==6.3.0
 sentencepiece==0.2.3
 seqeval==1.2.2
+setuptools==81.0.0
 shap==0.54.1
 shellingham==1.5.4
 six==1.17.0

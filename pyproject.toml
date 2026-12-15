@@ -58,7 +58,8 @@ box2d = ["box2d>=2.3.10,<3"]
 # installed, so any subset works. h2o also needs a Java runtime, and stays on the last
 # release that trains without a licence (3.48 asks for one).
 flaml = ["flaml==2.8.0"]
-autogluon = ["autogluon.tabular==1.6.3", "autogluon.multimodal==1.6.3"]
+# autogluon.multimodal still imports pkg_resources, which setuptools 82 removed.
+autogluon = ["autogluon.tabular==1.6.3", "autogluon.multimodal==1.6.3", "setuptools<82"]
 h2o = ["h2o==3.46.0.12"]
 lale = ["lale==0.9.6"]
 engines = ["automlops-studio[flaml,autogluon,h2o,lale]"]
@@ -76,7 +77,8 @@ include = ["src*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not engine'"
+markers = ["engine: trains a real external engine (minutes); run with: pytest -m engine"]
 filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning", "ignore::UserWarning"]
 
 [tool.coverage.run]
