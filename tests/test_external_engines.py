@@ -54,7 +54,8 @@ def _images(folder, per_class=12):
 
 
 def build_config(engine, data_type, task, tmp_path):
-    rows = 160
+    # AutoGluon updates a language model once per 128 rows: with fewer rows it barely learns.
+    rows = 640 if data_type in (catalog.TEXT, catalog.MULTIMODAL) else 160
     config = {"type": "external", "engine": engine, "task": task, "data_type": data_type, "time_budget": 20,
               "experiment_name": "engines", "random_state": 42,
               "optimization_metric": {"classification": "accuracy", "regression": "rmse"}.get(task)}
@@ -83,7 +84,6 @@ def build_config(engine, data_type, task, tmp_path):
         frame = pd.DataFrame({"review": [
             f"The film number {i} was {RNG.choice(good if label[i] else bad)} from the first scene to the last"
             for i in range(rows)]})
-        # Fine-tuning a language model: 60 seconds were too few on a busy CPU.
         config.update(selected_nlp_cols=["review"], time_budget=240)
         if data_type == catalog.MULTIMODAL:
             paths = _images(tmp_path / "images")
@@ -108,7 +108,7 @@ def build_config(engine, data_type, task, tmp_path):
                 frame["a"] = (frame["a"] > frame["a"].median()).astype(int)
                 frame["b"] = (frame["b"] > frame["b"].median()).astype(int)
     target = ["a", "b"] if "a" in frame.columns else "y"
-    cut = 120
+    cut = rows * 3 // 4
     config.update(target=target, train_df=frame.iloc[:cut].reset_index(drop=True),
                   test_df=frame.iloc[cut:].reset_index(drop=True))
     return config
