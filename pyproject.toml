@@ -44,6 +44,9 @@ dependencies = [
     "huggingface-hub>=1.5,<2",
     "nbformat>=5.10,<6",
     "requests>=2.34,<3",
+    # Excel uploads: .xlsx and .xls
+    "openpyxl>=3.1,<4",
+    "xlrd>=2.0,<3",
     "PyYAML>=6.0,<7",
     "psutil>=7.1,<8",
 ]

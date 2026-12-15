@@ -29,6 +29,7 @@ d3rlpy==2.8.0
 databricks-sdk==0.176.0
 dataclasses-json==0.6.7
 docker==7.2.0
+et-xmlfile==2.0.0
 farama-notifications==0.0.6
 fastapi==0.168.1
 fastjsonschema==2.22.3
@@ -109,6 +110,7 @@ nvidia-nvshmem-cu13==3.4.5 ; sys_platform == 'linux'
 nvidia-nvtx==13.0.85 ; (platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'
 onnx==1.23.2
 onnxruntime==1.32.0
+openpyxl==3.1.5
 opentelemetry-api==1.46.1
 opentelemetry-proto==1.46.1
 opentelemetry-sdk==1.46.1
@@ -191,5 +193,6 @@ werkzeug==3.1.9
 woodwork==0.31.0
 wrapt==2.5.2
 xgboost==3.4.1
+xlrd==2.0.2
 yarl==1.25.1
 zipp==4.1.2

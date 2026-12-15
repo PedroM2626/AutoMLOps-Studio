@@ -9,6 +9,9 @@ import zipfile
 import pandas as pd
 
 
+EXCEL_SUFFIXES = (".xlsx", ".xls")
+
+
 @dataclass(frozen=True)
 class DatasetVersion:
     dataset: str
@@ -65,6 +68,8 @@ class DataLake:
                 return pd.read_json(version_path)
         if suffix == ".parquet":
             return pd.read_parquet(version_path)
+        if suffix in EXCEL_SUFFIXES:
+            return pd.read_excel(version_path, nrows=nrows)
         if suffix == ".txt":
             lines = version_path.read_text(encoding="utf-8", errors="ignore").splitlines()
             if nrows is not None:

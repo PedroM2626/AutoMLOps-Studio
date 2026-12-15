@@ -209,3 +209,36 @@ def test_cancelling_h2o_stops_java_and_closes_the_run(tmp_path):
     assert not any(psutil.pid_exists(p.pid) and p.is_running() for p in family)
     assert not os.path.exists(work_dir)
     assert mlflow.get_run(job._open_run_id).info.status == "KILLED"
+
+
+def _estimator_cases():
+    from src.engines.external.flaml_engine import estimators_for
+    return [pytest.param(task, name, id=f"{task}-{name}")
+            for task in ("classification", "regression", "forecast", "ranking") for name in estimators_for(task)]
+
+
+@pytest.mark.parametrize("task,estimator", _estimator_cases())
+def test_flaml_trains_with_every_estimator_offered(task, estimator, tmp_path):
+    """The wizard offers these one by one, so each has to train alone."""
+    from src.engines.external import runner
+
+    config = build_config("flaml", "tabular", task, tmp_path) | {
+        "time_budget": 10, "engine_options": {"estimators": [estimator]}}
+    spec, _, _ = runner.prepare(config, str(tmp_path))
+    from src.engines.external import flaml_engine
+    result = flaml_engine.train(spec, str(tmp_path))
+    assert result.best_model == estimator
+
+
+def test_h2o_respects_its_search_options(tmp_path):
+    reason = catalog.unavailable_reason("h2o", "classification", "tabular")
+    if reason:
+        pytest.skip(reason)
+    config = build_config("h2o", "tabular", "classification", tmp_path) | {"time_budget": 60, "engine_options": {
+        "max_models": 2, "exclude_algos": ["GBM", "XGBoost", "StackedEnsemble", "DeepLearning"],
+        "balance_classes": True}}
+    job = run_job(config, tmp_path)
+    board = mlflow.artifacts.load_text(f"runs:/{job.mlflow_run_id}/leaderboard.csv").splitlines()[1:]
+    assert 1 <= len(board) <= 2
+    assert all(row.startswith(("DRF", "GLM", "XRT")) for row in board), board
+    assert mlflow.get_run(job.mlflow_run_id).data.params["option_max_models"] == "2"

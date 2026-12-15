@@ -20,10 +20,32 @@ logger = logging.getLogger(__name__)
 # Half of what H2O takes by default on an 8 GB machine; override for large datasets.
 CLUSTER_MEMORY = os.environ.get("H2O_MAX_MEMORY", "2G")
 
+# Families that `options["exclude_algos"]` may leave out. Ensembles combine the others.
+BASE_ALGORITHMS = ["DRF", "GLM", "GBM", "XGBoost", "DeepLearning"]
+ALGORITHMS = [*BASE_ALGORITHMS, "StackedEnsemble"]
+
 _SORT_METRICS = {"rmse": "RMSE", "mae": "MAE"}
 
 
+def _search_options(spec: TrainSpec) -> dict:
+    excluded = list(spec.options.get("exclude_algos") or [])
+    unknown = sorted(set(excluded) - set(ALGORITHMS))
+    if unknown:
+        raise ValueError(f"H2O AutoML has no algorithm called: {', '.join(unknown)}.")
+    if set(BASE_ALGORITHMS) <= set(excluded):
+        raise ValueError("Every H2O algorithm is excluded. Keep at least one besides StackedEnsemble.")
+    options = {}
+    if excluded:
+        options["exclude_algos"] = excluded
+    if spec.options.get("max_models"):
+        options["max_models"] = int(spec.options["max_models"])
+    if spec.options.get("balance_classes") and spec.is_classification:
+        options["balance_classes"] = True
+    return options
+
+
 def train(spec: TrainSpec, model_dir: str) -> TrainResult:
+    search = _search_options(spec)
     if not catalog.java_available():
         raise RuntimeError("H2O AutoML needs a Java runtime, and java was not found on PATH or in JAVA_HOME.")
     import h2o
@@ -46,7 +68,7 @@ def train(spec: TrainSpec, model_dir: str) -> TrainResult:
         logger.info("H2O AutoML: training for %ss (sort metric: %s)", spec.time_budget, sort_metric)
         automl = H2OAutoML(
             max_runtime_secs=spec.time_budget, seed=spec.seed, sort_metric=sort_metric,
-            nfolds=spec.folds if spec.folds > 1 else -1, verbosity=None,
+            nfolds=spec.folds if spec.folds > 1 else -1, verbosity=None, **search,
         )
         automl.train(x=spec.features, y=target, training_frame=frame)
         board = automl.leaderboard.as_data_frame() if automl.leaderboard is not None else pd.DataFrame()

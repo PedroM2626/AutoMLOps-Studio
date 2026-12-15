@@ -1116,11 +1116,19 @@ def render():
                 val_strategy_ui = st.selectbox("Validation Method", opts, index=opts.index(v_default), key="wiz_val_method_ns")
 
             cfg['val_strategy_ui'] = val_strategy_ui
+            strict_cv = False
 
             if val_strategy_ui in ["K-Fold Cross Validation", "Stratified K-Fold"]:
                 n_folds = st.slider("Number of Folds", 2, 20, cfg.get('validation_params', {}).get('folds', 5), key="wiz_folds")
                 cfg['validation_params'] = {'folds': n_folds}
                 cfg['validation_strategy'] = 'cv' if val_strategy_ui == "K-Fold Cross Validation" else 'stratified_cv'
+                if task in ('classification', 'regression', 'multi_regression'):
+                    strict_cv = st.checkbox(
+                        "Strict CV (refit the preprocessing in every fold)", value=cfg.get('strict_cv', False),
+                        key="wiz_strict_cv",
+                        help="Scaling, imputation, encoding and text vectorization are fitted again on the training "
+                             "part of each fold, so the validation score is not helped by the rows it is measured "
+                             "on. Slower. The final model and the test score are computed as usual.")
             elif val_strategy_ui == "Holdout (Train/Test)":
                 test_size_pct = st.slider("Test Split (%)", 10, 50, int(cfg.get('validation_params', {}).get('test_size', 0.2) * 100), key="wiz_holdout")
                 cfg['validation_params'] = {'test_size': test_size_pct / 100.0}
@@ -1132,6 +1140,7 @@ def render():
             else:
                 cfg['validation_strategy'] = 'auto' if val_strategy_ui == "Automatic (Recommended)" else 'auto_split'
                 cfg['validation_params'] = {}
+            cfg['strict_cv'] = strict_cv
 
             st.markdown('<br>', unsafe_allow_html=True)
             col_back, col_fwd, _ = st.columns([1, 1, 5])
@@ -1424,7 +1433,7 @@ def render():
                   <div class='summary-row'><span class='summary-key'>🤖 Models</span><span class='summary-val'>{sel_mods_disp}</span></div>
                   <div class='summary-row'><span class='summary-key'>⚡ Optimization</span><span class='summary-val'>{opt_labels.get(cfg.get('optimization_mode','bayesian'), 'Bayesian')}</span></div>
                   <div class='summary-row'><span class='summary-key'>🏃 Preset</span><span class='summary-val'>{cfg.get('training_preset','medium').capitalize()}</span></div>
-                  <div class='summary-row'><span class='summary-key'>🛡️ Validation</span><span class='summary-val'>{cfg.get('val_strategy_ui', 'Automatic (Recommended)')}</span></div>
+                  <div class='summary-row'><span class='summary-key'>🛡️ Validation</span><span class='summary-val'>{cfg.get('val_strategy_ui', 'Automatic (Recommended)')}{' · Strict CV' if cfg.get('strict_cv') else ''}</span></div>
                   <div class='summary-row'><span class='summary-key'>📈 Metric</span><span class='summary-val'>{cfg.get('optimization_metric','accuracy').upper()}</span></div>
                 </div>""", unsafe_allow_html=True)
 
@@ -1522,6 +1531,7 @@ def render():
                             'random_state': cfg.get('random_state', 42),
                             'validation_strategy': cfg.get('validation_strategy', 'auto'),
                             'validation_params': cfg.get('validation_params', {}),
+                            'strict_cv': cfg.get('strict_cv', False),
                             'is_time_series': cfg.get('is_time_series', False),
                             'semi_supervised': cfg.get('semi_supervised', False),
                             'forecast_horizon': cfg.get('forecast_horizon', 1),

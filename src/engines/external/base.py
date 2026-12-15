@@ -30,6 +30,8 @@ class TrainSpec:
     group_col: str | None = None
     text_columns: list[str] = field(default_factory=list)
     image_columns: list[str] = field(default_factory=list)
+    # Settings only one engine has; each engine module names the ones it reads.
+    options: dict[str, Any] = field(default_factory=dict)
 
     @property
     def is_classification(self) -> bool:

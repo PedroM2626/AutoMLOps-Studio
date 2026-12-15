@@ -1,4 +1,5 @@
 import os
+import copy
 import logging
 import importlib.util
 import math
@@ -1110,6 +1111,36 @@ class AutoMLTrainer:
         logger.info(f"Applying per-model scaler '{scaler_type}' to model.")
         return Pipeline(steps=[('model_scaler', scaler), ('model', model)])
 
+    def _can_refit_preprocessing(self, y_train) -> bool:
+        """Strict CV needs the fitted processor and the raw rows behind the processed ones."""
+        reason = None
+        if self.processor is None or self.X_raw is None:
+            reason = "the raw rows or the processor were not given"
+        elif self.is_time_series or self.task_type not in ('classification', 'regression', 'multi_regression'):
+            # Lag features of a fold need the rows before it, which refitting would cut off.
+            reason = "it does not apply to this task"
+        elif len(self.X_raw) != len(y_train):
+            reason = "preprocessing changed the number of rows"
+        if reason:
+            logger.warning(f"Strict CV is off: {reason}.")
+        return reason is None
+
+    def _strict_cross_validate(self, model, cv, y, scoring):
+        """cross_validate, with the preprocessing refitted on the training part of every fold."""
+        from sklearn.metrics import get_scorer
+
+        y = np.asarray(y)
+        results = {f'test_{name}': [] for name in scoring}
+        for train_idx, test_idx in cv.split(self.X_raw, y):
+            processor = copy.deepcopy(self.processor)
+            X_fit, _ = processor.fit_transform(self.X_raw.iloc[train_idx].copy(), nlp_cols=self.processor.nlp_cols)
+            X_score, _ = processor.transform(self.X_raw.iloc[test_idx].copy())
+            # The labels keep the codes of the whole training split: encoding them leaks nothing.
+            fold_model = copy.deepcopy(model).fit(X_fit, y[train_idx])
+            for name in scoring:
+                results[f'test_{name}'].append(get_scorer(name)(fold_model, X_score, y[test_idx]))
+        return {name: np.array(values) for name, values in results.items()}
+
     def train(self, X_train, y_train=None, X_test=None, y_test=None, n_trials=None, timeout=None, callback=None, selected_models=None, early_stopping_rounds=None, experiment_name="AutoML_Experiment", manual_params=None, random_state=42, validation_strategy='cv', validation_params=None, custom_models=None, X_raw=None, time_budget=None, optimization_mode='bayesian', optimization_metric='accuracy', stability_config=None, feature_names=None, class_names=None, **kwargs):
         self.random_state = random_state
         self._trial_failures = {}
@@ -1196,7 +1227,8 @@ class AutoMLTrainer:
         self.strict_cv = kwargs.get('strict_cv', False)
         self.processor = kwargs.get('processor', None)
         self.X_raw = X_raw
-        
+        strict_cv = self.strict_cv and self._can_refit_preprocessing(y_train)
+
         global_start_time = time.time()
 
         
@@ -1396,6 +1428,8 @@ class AutoMLTrainer:
             trial_metrics = {}
             trial_params = trial.params.copy()
             trial_params['task_type'] = getattr(self, 'original_task_type', self.task_type)
+            if strict_cv:
+                trial_params['strict_cv'] = True
             
             try:
                 if self.task_type in ['classification', 'regression', 'forecast', 'ranking', 'multi_label', 'multi_task', 'multi_regression']:
@@ -1551,30 +1585,9 @@ class AutoMLTrainer:
                                     random_state=current_seed if shuffle_splits else None,
                                 )
                         
-                        if self.strict_cv and getattr(self, 'processor', None) is not None and getattr(self, 'X_raw', None) is not None:
-                            logger.info("Using Strict CV (Data Leakage Prevention)")
-                            import copy
-                            from sklearn.metrics import get_scorer
-                            
-                            cv_results = {f'test_{s}': [] for s in scoring_list}
-                            for train_idx, test_idx in cv.split(self.X_raw):
-                                X_raw_train = self.X_raw.iloc[train_idx].copy()
-                                X_raw_test = self.X_raw.iloc[test_idx].copy()
-                                
-                                proc_clone = copy.deepcopy(self.processor)
-                                X_tr_fold, y_tr_fold = proc_clone.fit_transform(X_raw_train)
-                                X_te_fold, y_te_fold = proc_clone.transform(X_raw_test)
-                                
-                                model_clone = copy.deepcopy(model)
-                                model_clone.fit(X_tr_fold, y_tr_fold)
-                                
-                                for s_key in scoring_list:
-                                    scorer = get_scorer(s_key)
-                                    score = scorer(model_clone, X_te_fold, y_te_fold)
-                                    cv_results[f'test_{s_key}'].append(score)
-                                    
-                            for k in cv_results:
-                                cv_results[k] = np.array(cv_results[k])
+                        # Transformers get the raw rows and do their own preprocessing in every fold.
+                        if strict_cv and effective_X is not X_raw:
+                            cv_results = self._strict_cross_validate(model, cv, y_tr, scoring_list)
                         else:
                             from sklearn.model_selection import cross_validate
                             cv_results = cross_validate(model, X_tr, y_tr, cv=cv, scoring=scoring_list, error_score='raise')

@@ -243,6 +243,23 @@ class AutoMLDataProcessor:
         return windowed
 
 
+    def _synthesize_features(self, X):
+        """Deep Feature Synthesis. The features chosen in training are recomputed for new rows."""
+        import featuretools as ft
+
+        rows = X.copy()
+        rows['_dfs_id'] = range(len(rows))
+        entities = ft.EntitySet(id="dataset").add_dataframe(dataframe_name="data", dataframe=rows, index="_dfs_id")
+        if self._dfs_features is None:
+            matrix, self._dfs_features = ft.dfs(
+                entityset=entities, target_dataframe_name="data",
+                trans_primitives=['add_numeric', 'multiply_numeric', 'subtract_numeric'],
+                max_depth=self.dfs_depth, features_only=False, verbose=False,
+            )
+        else:
+            matrix = ft.calculate_feature_matrix(self._dfs_features, entityset=entities, verbose=False)
+        return matrix.drop(columns=['_dfs_id'], errors='ignore')
+
     def fit_transform(self, df, nlp_cols=None):
         self.nlp_cols = nlp_cols if nlp_cols else []
 
@@ -268,34 +285,17 @@ class AutoMLDataProcessor:
             X = df
             y = None
             
+        self._dfs_features = None
         if self.enable_dfs and not self.is_time_series and not self.nlp_cols:
             try:
-                import featuretools as ft
                 logger.info("Applying Deep Feature Synthesis (DFS)...")
-                dfs_df = X.copy()
-                es = ft.EntitySet(id="dataset")
-                dfs_df['_dfs_id'] = range(len(dfs_df))
-                es = es.add_dataframe(dataframe_name="data", dataframe=dfs_df, index="_dfs_id")
-                
-                feature_matrix, _ = ft.dfs(
-                    entityset=es,
-                    target_dataframe_name="data",
-                    trans_primitives=['add_numeric', 'multiply_numeric', 'subtract_numeric'],
-                    max_depth=self.dfs_depth,
-                    features_only=False,
-                    verbose=False
-                )
-                
-                if '_dfs_id' in feature_matrix.columns:
-                    feature_matrix = feature_matrix.drop(columns=['_dfs_id'])
-                
-                X = feature_matrix
+                X = self._synthesize_features(X)
                 logger.info(f"DFS completed. New feature matrix shape: {X.shape}")
             except ImportError:
                 logger.warning("DFS failed: 'featuretools' is not installed. Please add it to requirements.")
             except Exception as e:
                 logger.warning(f"DFS failed: {e}")
-        
+
         process_cols = [c for c in X.columns if c != self.date_col]
         nlp_features = [c for c in self.nlp_cols if c in process_cols]
         non_nlp_cols = [c for c in process_cols if c not in nlp_features]
@@ -517,6 +517,8 @@ class AutoMLDataProcessor:
             y = None
         
         if not isinstance(X, pd.DataFrame): X = pd.DataFrame(X)
+        if getattr(self, '_dfs_features', None):
+            X = self._synthesize_features(X)
         X_processed = self.preprocessor.transform(X)
 
         if not self.nlp_cols and hasattr(X_processed, "toarray"):

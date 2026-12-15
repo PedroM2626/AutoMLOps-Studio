@@ -7,6 +7,7 @@ import pickle
 
 import pandas as pd
 
+from src.engines.external import catalog
 from src.engines.external.base import TrainResult, TrainSpec
 
 logger = logging.getLogger(__name__)
@@ -15,6 +16,20 @@ logger = logging.getLogger(__name__)
 _METRICS = {
     "accuracy": "accuracy", "r2": "r2", "rmse": "rmse", "mae": "mae", "mape": "mape",
 }
+
+
+_BOOSTING = ["lgbm", "xgboost", "catboost"]
+_TREES = [*_BOOSTING, "xgb_limitdepth", "rf", "extra_tree"]
+
+
+def estimators_for(task: str) -> list[str]:
+    """Learners offered for `options["estimators"]`; an empty choice leaves them to FLAML."""
+    if task == "ranking":
+        return ["lgbm", "xgboost"]  # the others reject the query groups
+    if task == "forecast":
+        return list(_TREES)
+    linear = ["lrl1", "lrl2"] if task in catalog.CLASSIFICATION_TASKS else []
+    return [*_TREES, *linear, "kneighbor"]
 
 
 def _metric_for(spec: TrainSpec, target: pd.Series) -> str:
@@ -78,6 +93,13 @@ def train(spec: TrainSpec, model_dir: str) -> TrainResult:
         features = [spec.date_col] + [c for c in spec.features if c != spec.date_col]
     elif spec.task == "ranking":
         (frame, extra), task = _ranking_frame(spec), "rank"
+
+    chosen = list(spec.options.get("estimators") or [])
+    unknown = sorted(set(chosen) - set(estimators_for(spec.task)))
+    if unknown:
+        raise ValueError(f"FLAML does not train {spec.task} with: {', '.join(unknown)}.")
+    if chosen:
+        extra["estimator_list"] = chosen
 
     rows, files, configs = [], {}, {}
     for index, target in enumerate(spec.targets):

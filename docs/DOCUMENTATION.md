@@ -472,7 +472,8 @@ Windows Task Scheduler or a CI schedule and act on the exit code.
   Bag-of-Words counts, binary Bag-of-Words, feature hashing, contextual
   embeddings, or raw passthrough; cleaning modes standard / god_mode /
   none; n-gram range, vocabulary cap, stop words); semi-supervised
-  label handling (`-1` / NaN treated as unlabeled); optional featuretools DFS.
+  label handling (`-1` / NaN treated as unlabeled); optional featuretools DFS, recomputed
+  for new rows with the features chosen in training.
 
 #### `trainer.py` — `TransformersWrapper`
 
@@ -498,7 +499,7 @@ Windows Task Scheduler or a CI schedule and act on the exit code.
 - **Purpose:** filesystem-backed versioned dataset catalog.
 - **Constructor:** `DataLake(base_path="./data_lake")`.
 - **Methods:** `list_datasets`, `list_versions`, `get_version_info`,
-  `load_version` (csv / json / parquet / txt / zip), `save_raw_file`,
+  `load_version` (csv / xlsx / xls / json / parquet / txt / zip), `save_raw_file`,
   `save_dataframe`, `delete_version`; versions are stored as
   `v_YYYYMMDD_HHMMSS.<ext>` and guarded against path traversal.
   `DatasetVersion` is the accompanying dataclass.
@@ -768,7 +769,7 @@ SHAP-based model explanations, used by `classical.py` to produce SHAP plots.
 | `components.py` | Wizard header and progress widgets, colored training logs, `prepare_multi_dataset`. |
 | `external.py` | Wizard controls of the external engines, what is still missing before a job can be submitted, and the tables that compare jobs on the same holdout. |
 | `sections/overview.py` | Overview dashboard. |
-| `sections/data.py` | Data upload and catalog, data preview, drift analysis between two dataset versions. |
+| `sections/data.py` | Data upload (CSV, Excel, JSON, Parquet, TXT, ZIP; tables are stored as CSV, and one sheet of a workbook is chosen) and catalog, data preview, drift analysis between two dataset versions. |
 | `sections/automl.py` | The wizard-style AutoML pipeline for tabular and vision tasks (the largest module). |
 | `sections/reinforcement_learning.py` | Online RL, offline RL and trajectory visualisation. |
 | `sections/experiments.py` | Job dashboard, live logs and historic MLflow runs. |
@@ -896,11 +897,14 @@ engine. Image tasks offer the same choice in the Vision Studio.
   pretrained model, downloaded from the Hugging Face Hub on first use. On Windows and macOS the
   training data is loaded in the training process, because starting loader processes there costs
   more than it saves.
-- **FLAML:** forecasting predicts the whole horizon from the dates (multi-step), while the Studio's
+- **FLAML:** *Estimators* limits the learners of the search; empty leaves the choice to FLAML.
+  Forecasting predicts the whole horizon from the dates (multi-step), while the Studio's
   own forecasters predict one step from recent values. Their scores answer different questions.
   It needs one row per date. Ranking needs the column that identifies each query and integer
   relevance grades.
-- **H2O AutoML:** each job starts its own Java cluster (`H2O_MAX_MEMORY`). A trained model also
+- **H2O AutoML:** the search can be limited by a maximum number of models (ensembles are not
+  counted) and by excluding algorithms. *Balance classes* resamples rare classes and changes the
+  predicted probabilities. Each job starts its own Java cluster (`H2O_MAX_MEMORY`). A trained model also
   needs Java to predict: loading it starts a local cluster (`H2O_SERVING_MEMORY`) inside the
   serving process. H2O's portable format (MOJO) is not used, because exporting it is reserved to
   H2O's paid edition since 3.46.0.12. The version is fixed at 3.46.0.12, since 3.48 asks for a
@@ -922,6 +926,10 @@ engine. Image tasks offer the same choice in the Vision Studio.
 - Not carried over: PyCaret and TPOT (no version of either works with the packages the other
   engines need on Python 3.13), AutoKeras, and AutoGluon's time-series predictor. Forecasting is
   covered by FLAML and by the Studio's own models.
+- Functions without an equivalent here: multi-task training with H2O and Lale, training without a
+  time limit, ONNX export of the external engines' models, loading an ONNX file to predict in the
+  inference playground, downloading models from the Hugging Face Hub, DVC versioning (the Data Lake
+  keeps dated versions instead), low disk space warnings and the Render configuration.
 - Its runs are stored in `mlruns/` files and are not imported into the Studio's `mlflow.db`.
 
 ---
@@ -1068,7 +1076,8 @@ are not installed, need Java for H2O, and download pretrained models for AutoGlu
 | `test_reflex_services.py` | asserts the legacy Reflex module is gone |
 | `test_interface_simulation_unified.py` | unittest-based unified interface simulation |
 | `test_external_support.py` | external engines without training: catalog, holdout metrics and fingerprint, input types, image archives, registry and API bundle, occlusion map, wizard, comparison tables, notebooks, jobs ending with the app |
-| `test_external_engines.py` | marker `engine`: every catalog row trains, logs, reloads and predicts; cancelling H2O ends its Java process |
+| `test_recovered_options.py` | Excel uploads, settings of FLAML and H2O, strict cross-validation, DFS features on new rows |
+| `test_external_engines.py` | marker `engine`: every catalog row trains, logs, reloads and predicts; every FLAML estimator offered trains alone; H2O search options; cancelling H2O ends its Java process |
 | `test_vuln_exceptions.py` | the audit's tolerated advisories still match the locks, the caps behind them still exist, and both locks satisfy `pyproject.toml` |
 | `test_docs_consistency.py` | versions, Python version, pinned packages, external engines, test/module/workflow lists, API routes, environment variables, RL environments and task types stated in the docs match the code |
 
@@ -1225,6 +1234,10 @@ limit or metrics, so put it behind your own gateway if it is exposed.
 - **Cross-origin access:** `.streamlit/config.toml` sets `enableCORS = false`, so Streamlit accepts
   connections from pages of other sites. The desktop app turns the check back on. Do the same
   (`--server.enableCORS true`) when you run the app on a machine where you also browse the web.
+- **Validation during tuning shares the preprocessing** of the whole training split, unless *Strict
+  CV* is on (K-Fold and Stratified K-Fold; classification, regression and multi-output regression).
+  It refits scaling, imputation, encoding, text vectorization and DFS in every fold. Transformers
+  do their own preprocessing and are not affected. The test score is free of leakage either way.
 - **External engines** have their own limits, listed in [6.1](#61-external-automl-engines).
 - **Known advisories without a fix here:** `.github/vuln-exceptions.json` lists them. In 6.0.0 they
   are Pillow 12.3.0 (AutoGluon does not accept 13) and H2O 3.46.0.12 (no fixed release) in

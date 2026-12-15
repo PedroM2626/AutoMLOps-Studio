@@ -1,4 +1,5 @@
 """Data and drift section."""
+from src.core.data_lake import EXCEL_SUFFIXES
 from src.ui.common import (
     datalake,
     get_cached_dataframe,
@@ -26,13 +27,13 @@ def render():
         with col_dl1:
             st.markdown("<div class='ui-card'>", unsafe_allow_html=True)
             st.subheader("📤 Upload New Data")
-            uploaded_files = st.file_uploader("Upload Data (CSV, JSON, Parquet, TXT, ZIP)", type=["csv", "json", "parquet", "txt", "zip"], accept_multiple_files=True, label_visibility="collapsed")
+            uploaded_files = st.file_uploader("Upload Data (CSV, Excel, JSON, Parquet, TXT, ZIP)", type=["csv", "xlsx", "xls", "json", "parquet", "txt", "zip"], accept_multiple_files=True, label_visibility="collapsed")
 
             # --- Advanced Parser Options ---
             with st.expander("⚙️ Manual Dataset Parsing", expanded=False):
                 col_p1, col_p2 = st.columns(2)
                 with col_p1:
-                    parse_format = st.selectbox("File Format", ["Auto (Extension)", "Delimited (CSV)", "JSON Lines", "Parquet file", "Plain text"])
+                    parse_format = st.selectbox("File Format", ["Auto (Extension)", "Delimited (CSV)", "Excel workbook", "JSON Lines", "Parquet file", "Plain text"])
                     parse_delim = st.selectbox("Delimiter", [",", ";", "\\t (Tab)", " ", "|", "Custom"])
                     if parse_delim == "Custom":
                         custom_delim = st.text_input("Custom Delimiter", ",")
@@ -48,19 +49,29 @@ def render():
 
             if uploaded_files:
                 for uploaded_file in uploaded_files:
-                    ext = os.path.splitext(uploaded_file.name)[1].lower()
+                    stem, ext = os.path.splitext(uploaded_file.name)
+                    ext = ext.lower()
 
                     df_preview = None
                     try:
                         # Determine actual format
                         fmt = ext
                         if parse_format == "Delimited (CSV)": fmt = '.csv'
+                        elif parse_format == "Excel workbook": fmt = '.xlsx'
                         elif parse_format == "JSON Lines": fmt = '.json'
                         elif parse_format == "Parquet file": fmt = '.parquet'
                         elif parse_format == "Plain text": fmt = '.txt'
 
                         if fmt == '.csv':
                             df_preview = pd.read_csv(uploaded_file, sep=actual_delim, encoding=parse_enc, header=actual_header)
+                        elif fmt in EXCEL_SUFFIXES:
+                            # The engine follows the content: an .xls renamed to .xlsx still opens.
+                            workbook = pd.ExcelFile(uploaded_file)
+                            sheet = workbook.sheet_names[0]
+                            if len(workbook.sheet_names) > 1:
+                                sheet = st.selectbox(f"Sheet of {uploaded_file.name}", workbook.sheet_names,
+                                                     key=f"sheet_{uploaded_file.name}")
+                            df_preview = workbook.parse(sheet, header=actual_header)
                         elif fmt == '.json':
                             df_preview = pd.read_json(uploaded_file, orient='records', lines=True)
                         elif fmt == '.parquet':
@@ -79,7 +90,7 @@ def render():
                         else:
                             st.info("Non-tabular format or error processing.")
 
-                    dataset_name = st.text_input("Name as (slug)", uploaded_file.name.replace(ext, ""), key=f"name_{uploaded_file.name}")
+                    dataset_name = st.text_input("Name as (slug)", stem, key=f"name_{uploaded_file.name}")
 
                     if df_preview is not None and actual_header is None:
                         new_cols = st.text_input("Rename Columns (comma separated)", value=",".join([f"col_{i}" for i in range(len(df_preview.columns))]), key=f"cols_{uploaded_file.name}")
@@ -94,7 +105,7 @@ def render():
                             # Use Datake storage - saves as CSV by default locally
                             csv_buffer = io.StringIO()
                             df_preview.to_csv(csv_buffer, index=False)
-                            path = datalake.save_raw_file(csv_buffer.getvalue().encode('utf-8'), dataset_name, uploaded_file.name.replace(ext, '.csv'))
+                            path = datalake.save_raw_file(csv_buffer.getvalue().encode('utf-8'), dataset_name, f"{stem}.csv")
                             st.session_state['df'] = df_preview
                             st.session_state['dataset_path'] = os.path.abspath(path)
                         else:

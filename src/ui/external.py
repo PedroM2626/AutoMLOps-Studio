@@ -40,6 +40,10 @@ def problem(cfg: dict) -> str | None:
         return "Choose the column that identifies each query."
     if data_type == catalog.TEXT and not cfg.get("selected_nlp_cols"):
         return "Choose at least one text column."
+    if engine == "h2o":
+        from src.engines.external.h2o_engine import BASE_ALGORITHMS
+        if set(BASE_ALGORITHMS) <= set(_chosen_options(cfg).get("exclude_algos", [])):
+            return "Keep at least one H2O algorithm besides StackedEnsemble."
     if data_type == catalog.MULTIMODAL:
         if not (cfg.get("selected_nlp_cols") or cfg.get("image_columns")):
             return "Choose at least one text or image column."
@@ -118,6 +122,34 @@ def _budget_and_metric(engine: str, task: str, cfg: dict, prefix: str) -> None:
                    "(5, or 10 from 300 s up), so a large dataset can take longer than the budget.")
 
 
+def _engine_options(engine: str, task: str, cfg: dict) -> None:
+    """Optional settings of one engine, kept apart per engine so switching loses nothing."""
+    options = cfg.setdefault("engine_options", {}).setdefault(engine, {})
+    if engine == "flaml":
+        from src.engines.external.flaml_engine import estimators_for
+        choices = estimators_for(task)
+        with st.expander("🔧 FLAML settings (optional)"):
+            options["estimators"] = st.multiselect(
+                "Estimators", choices, default=[e for e in options.get("estimators") or [] if e in choices],
+                key=f"wiz_ext_flaml_estimators_{task}", placeholder="Automatic",
+                help="Learners the search may use. Empty leaves the choice to FLAML.")
+    elif engine == "h2o":
+        from src.engines.external.h2o_engine import ALGORITHMS
+        with st.expander("🔧 H2O settings (optional)"):
+            options["max_models"] = int(st.number_input(
+                "Maximum number of models", 0, 500, int(options.get("max_models") or 0), key="wiz_ext_h2o_models",
+                help="0 means no maximum. The search stops at this number or at the time budget, "
+                     "whichever comes first. Ensembles are not counted."))
+            options["exclude_algos"] = st.multiselect(
+                "Excluded algorithms", ALGORITHMS, default=options.get("exclude_algos") or [],
+                key="wiz_ext_h2o_exclude", placeholder="None")
+            if task == "classification":
+                options["balance_classes"] = st.checkbox(
+                    "Balance classes", bool(options.get("balance_classes")), key="wiz_ext_h2o_balance",
+                    help="Resamples the rows so every class weighs the same. Useful when one class is rare. "
+                         "It changes the predicted probabilities.")
+
+
 def render_engine_settings(cfg: dict, get_datasets, get_versions, base_path) -> None:
     """Step 3 of the wizard when the model source is an external engine."""
     task, data_type = cfg.get("task", "classification"), cfg.get("data_type", "tabular")
@@ -160,9 +192,16 @@ def render_engine_settings(cfg: dict, get_datasets, get_versions, base_path) -> 
         cfg["engine_folds"] = int(st.number_input(
             "Internal validation folds", 0, 20, int(cfg.get("engine_folds") or 0), key="wiz_ext_folds",
             help="0 or 1 leaves validation to the engine."))
+    _engine_options(engine, task, cfg)
     missing = problem(cfg)
     if missing:
         st.warning(missing)
+
+
+def _chosen_options(cfg: dict) -> dict:
+    """Settings of the chosen engine that differ from its defaults."""
+    options = (cfg.get("engine_options") or {}).get(cfg["engine"]) or {}
+    return {name: value for name, value in options.items() if value}
 
 
 def render_summary(cfg: dict) -> None:
@@ -173,6 +212,11 @@ def render_summary(cfg: dict) -> None:
             ("📈 Score metric", cfg.get("optimization_metric", "").upper())]
     if cfg["engine"] == "autogluon":
         rows.append(("🏃 Quality preset", cfg.get("engine_preset", "medium_quality")))
+    names = {"estimators": "Estimators", "max_models": "Maximum of models", "exclude_algos": "Excluded algorithms",
+             "balance_classes": "Balance classes"}
+    for key, value in _chosen_options(cfg).items():
+        rows.append((f"🔧 {names[key]}", ", ".join(value) if isinstance(value, list) else
+                     "Yes" if value is True else value))
     st.markdown("<div class='summary-card'>" + "".join(
         f"<div class='summary-row'><span class='summary-key'>{name}</span><span class='summary-val'>{value}</span></div>"
         for name, value in rows) + "</div>", unsafe_allow_html=True)
@@ -187,6 +231,7 @@ def job_settings(cfg: dict) -> dict:
         "engine": cfg["engine"],
         "time_budget": cfg.get("engine_time_budget", 120),
         "engine_preset": cfg.get("engine_preset", "medium_quality"),
+        "engine_options": _chosen_options(cfg),
         "validation_strategy": "cv" if folds > 1 else "auto",
         "validation_params": {"folds": folds} if folds > 1 else {},
         "group_col": cfg.get("group_col") if cfg.get("task") == "ranking" else None,

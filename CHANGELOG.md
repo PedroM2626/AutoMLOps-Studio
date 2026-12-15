@@ -16,6 +16,10 @@ repository is discontinued.
 - **Multimodal data** (text, image and tabular columns together) and image jobs, with AutoGluon.
 - **Same-holdout comparison** of finished jobs in Experiments, across engines.
 - **Occlusion map** for image classifiers of external engines in the inference playground.
+- **Excel uploads** (`.xlsx`, `.xls`, with a choice of sheet) in Data and in batch inference.
+- Settings of the external engines: FLAML's estimators; H2O's maximum number of models, excluded
+  algorithms and class balancing.
+- **Strict CV** in the validation step: the preprocessing is refitted in every fold.
 - `requirements-lite.txt`, a lock without AutoGluon, H2O and Lale, and `scripts/update_locks.py` to
   regenerate both locks. New extras: `flaml`, `autogluon`, `h2o`, `lale`, `engines`.
 - CI: an `engines` job that trains every engine, an `audit` job with a reviewed list of exceptions,
@@ -41,13 +45,18 @@ repository is discontinued.
 - The experiment comparison chart added up the scores of jobs whose names start the same.
 - Every new job loaded and drew the whole interface in its own process before training, which added
   many seconds to its start on Windows and macOS.
+- Jobs with Deep Feature Synthesis failed whenever there was a test split.
+- `strict_cv` ignored text columns and failed with stratified folds.
+- Uploads with an upper-case extension kept it after being converted to CSV.
 - The exported API rejected whole numbers and empty values in decimal columns.
 - The desktop app did not start from a folder with a space in its path.
 - Text models of Multi-AutoML-Interface trained but could not be loaded again.
 
 ### Not carried over
-- PyCaret, TPOT, AutoKeras and AutoGluon's time-series predictor. See section 6.1 of the
-  documentation.
+- PyCaret, TPOT, AutoKeras and AutoGluon's time-series predictor.
+- Multi-task training with H2O and Lale, training without a time limit, ONNX export of the external
+  engines' models, ONNX files in the inference playground, downloads from the Hugging Face Hub, DVC,
+  low disk space warnings and the Render configuration. See section 6.1 of the documentation.
 
 ## [5.12.0] - 2026-11-04
 

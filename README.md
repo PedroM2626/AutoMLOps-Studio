@@ -39,7 +39,7 @@ One of the most confusing concepts for beginners is why data needs to be split m
 - **Test Split (Global Holdout)**: The "final exam". This data is isolated entirely at the beginning of the pipeline. The model only sees it **once**, at the very end, providing an unbiased, real-world performance metric free of Data Leakage.
 
 ### 2. Preventing Data Leakage
-Scaling, imputation, encoding and vectorization are fitted *only* on the training split and then applied to the test split, so the final score contains no information from the test rows. One simplification to know about: the cross-validation folds used during tuning share that preprocessing, which is another reason to trust the test score and not the validation score. (`strict_cv` in the job configuration refits it in every fold. The interface does not expose it.)
+Scaling, imputation, encoding and vectorization are fitted *only* on the training split and then applied to the test split, so the final score contains no information from the test rows. One simplification to know about: the cross-validation folds used during tuning share that preprocessing, which is another reason to trust the test score and not the validation score. The *Strict CV* option of the validation step refits it in every fold, at the cost of a slower search.
 
 ### 3. Model Telemetry & Data Drift
 Models degrade over time. By serving the model via the FastAPI endpoint, all incoming predictions and inputs are logged to a SQLite telemetry store. The system uses these logs to simulate and detect **Data Drift**, showing students what happens when real-world distributions shift away from the original training data.
@@ -65,7 +65,7 @@ The interface is a single Streamlit application (`app.py` routes to one module p
 - **MLflow Tracking**: Every experiment run is automatically tracked — configurations, hyperparameters, metrics, and model artifacts (including `rl_config.json`/`rl_config.yaml` for RL runs). Optional remote tracking via DagsHub.
 - **Job Manager**: Background training jobs run in separate subprocesses with pause/resume/cancel control, so heavy training never locks the UI. Jobs of external engines can be cancelled, not paused.
 - **Fair comparison**: finished jobs that were scored on the same holdout rows are shown side by side, whichever engine trained them.
-- **Data Lake**: A versioned, filesystem-backed catalog for datasets and RL agent trajectories (states, actions, rewards, terminal signals).
+- **Data Lake**: Uploads in CSV, Excel (`.xlsx`, `.xls`), JSON, Parquet, TXT or ZIP go to a versioned, filesystem-backed catalog for datasets and RL agent trajectories (states, actions, rewards, terminal signals).
 - **SHAP Explainability**: Model explanations generated via SHAP for trained pipelines.
 - **Whitebox Notebook Generation**: The winning AutoML pipeline is automatically exported as a reproducible Jupyter notebook (logged to MLflow as an artifact).
 - **5 Pillars of ML**: Every model receives an anatomical profile across the 5 Pillars (see below).
@@ -92,6 +92,7 @@ The wizard's *model source* is either the Studio's own Optuna engine, which cove
 
 - The app offers only the engines that are installed and says why another one is missing.
 - External engines receive the raw columns and do their own preprocessing, so the wizard skips the Studio's preprocessing, model and tuning steps for them.
+- Optional settings: the learners FLAML may use, and for H2O the maximum number of models, excluded algorithms and class balancing.
 - Every engine is scored by the same code on the same holdout rows, which the engine never sees during training.
 - AutoGluon downloads a pretrained model from the Hugging Face Hub the first time it trains on text or images.
 

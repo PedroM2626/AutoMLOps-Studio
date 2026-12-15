@@ -187,7 +187,7 @@ loaded_model = mlflow.pyfunc.load_model("models:/{selected_model_name}/{selected
                 st.info(f"Target is a Computer Vision Model (Task: {task_type}).")
                 input_type = "Image"
             else:
-                input_type = st.radio("Input Format", ["JSON/Text (Real-Time)", "CSV File (Batch)"], horizontal=True)
+                input_type = st.radio("Input Format", ["JSON/Text (Real-Time)", "CSV or Excel File (Batch)"], horizontal=True)
 
             if input_type == "JSON/Text (Real-Time)":
                 input_data = st.text_area("Input Payload / Text", value='{"feature1": 0.5, "feature2": 1.2}', height=100)
@@ -211,12 +211,13 @@ loaded_model = mlflow.pyfunc.load_model("models:/{selected_model_name}/{selected
                     except Exception as e:
                         st.error(f"Inference Error: {e}")
 
-            elif input_type == "CSV File (Batch)":
-                up_file = st.file_uploader("Upload Batch CSV", type="csv", key="deploy_test_csv")
+            elif input_type == "CSV or Excel File (Batch)":
+                up_file = st.file_uploader("Upload Batch File", type=["csv", "xlsx", "xls"], key="deploy_test_csv")
                 if up_file:
                     try:
                         import pandas as pd
-                        df_test = pd.read_csv(up_file)
+                        is_csv = up_file.name.lower().endswith(".csv")
+                        df_test = pd.read_csv(up_file) if is_csv else pd.read_excel(up_file)
                         st.write("Preview of Input Data:")
                         st.dataframe(df_test.head(3))
                         if st.button("🏃 Run Batch Inference", type="primary"):

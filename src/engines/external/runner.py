@@ -150,7 +150,7 @@ def prepare(config: dict, work_dir: str) -> tuple[TrainSpec, pd.DataFrame | None
         folds=folds if config.get("validation_strategy") in ("cv", "stratified_cv") else 0,
         n_jobs=int(config.get("n_jobs") or -1), preset=config.get("engine_preset") or "medium_quality",
         date_col=date_col, horizon=int(config.get("forecast_horizon") or 1), group_col=config.get("group_col"),
-        text_columns=text_columns, image_columns=image_columns,
+        text_columns=text_columns, image_columns=image_columns, options=dict(config.get("engine_options") or {}),
     )
     return spec, test, schema
 
@@ -341,6 +341,7 @@ def run_external_job(config: dict, log, status_queue) -> None:
                 "engine": engine, "task_type": spec.task, "data_type": spec.data_type,
                 "target": ", ".join(spec.targets)[:500], "time_budget_s": spec.time_budget, "seed": spec.seed,
                 "requested_metric": spec.metric, "train_rows": len(spec.frame), "features": len(spec.features),
+                **{f"option_{name}": str(value)[:500] for name, value in spec.options.items()},
             })
 
             log(f"[JOB] {label} is training on {len(spec.frame)} rows and {len(spec.features)} features "
@@ -351,7 +352,7 @@ def run_external_job(config: dict, log, status_queue) -> None:
             _write_manifest(config, spec, result, schema, model_dir)
             mlflow.log_params({key: str(value)[:500] for key, value in result.params.items()})
             mlflow.log_param("best_model", result.best_model[:500])
-            mlflow.log_text(result.leaderboard.to_csv(index=False), "leaderboard.csv")
+            mlflow.log_text(result.leaderboard.to_csv(index=False, lineterminator="\n"), "leaderboard.csv")
             _log_model(result, model_dir, schema, spec, engine)
 
             # Scored through the saved files, so a holdout score is also proof that the model
