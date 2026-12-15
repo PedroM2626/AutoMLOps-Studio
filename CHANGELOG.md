@@ -4,6 +4,51 @@ All notable changes are listed here, newest first. Versions follow the git tags
 (`v5.9.0` … ); the version in `package.json`, `pyproject.toml` and the README badge must
 match the latest entry (a test enforces it).
 
+## [6.0.0] - 2026-12-15
+
+The former Multi-AutoML-Interface project is now part of this one, with its git history. Its own
+repository is discontinued.
+
+### Added
+- **External AutoML engines**: AutoGluon, FLAML, H2O AutoML and Lale in the AutoML wizard. They run
+  as background jobs, and their models are MLflow models with a signature: registry, inference
+  playground, What-If, local service, API bundle and Hugging Face push work with them.
+- **Multimodal data** (text, image and tabular columns together) and image jobs, with AutoGluon.
+- **Same-holdout comparison** of finished jobs in Experiments, across engines.
+- **Occlusion map** for image classifiers of external engines in the inference playground.
+- `requirements-lite.txt`, a lock without AutoGluon, H2O and Lale, and `scripts/update_locks.py` to
+  regenerate both locks. New extras: `flaml`, `autogluon`, `h2o`, `lale`, `engines`.
+- CI: an `engines` job that trains every engine, an `audit` job with a reviewed list of exceptions,
+  and `security-bump.yml`, which opens pull requests with security fixes.
+- Docker: a Java runtime for H2O and the `REQUIREMENTS` build argument.
+
+### Changed
+- **The desktop installers bring their own Python**, with the packages of `requirements-lite.txt`.
+  The installed app keeps its data in a per-user folder instead of its installation folder.
+- Both locks resolve on Windows, Linux and Apple Silicon macOS (14 or newer). Intel Macs are not
+  supported. `transformers` moved to version 5.
+- Cancelling a job ends every process it started and marks its MLflow run as killed. Closing the
+  app stops running jobs.
+- Links in the desktop app open in the system browser.
+
+### Fixed
+- **Binary ROC AUC on the holdout was always 0.5 and log loss was 0.0** in the Studio's own engine.
+  Values stored by earlier versions are wrong.
+- The wizard could train on the rows of the previous dataset after another one was selected.
+- Pushing a model to the Hugging Face Hub and exporting to ONNX from Experiments failed every time.
+- A model registered from Experiments was missing from What-If and from the counters for up to
+  five minutes.
+- The experiment comparison chart added up the scores of jobs whose names start the same.
+- Every new job loaded and drew the whole interface in its own process before training, which added
+  many seconds to its start on Windows and macOS.
+- The exported API rejected whole numbers and empty values in decimal columns.
+- The desktop app did not start from a folder with a space in its path.
+- Text models of Multi-AutoML-Interface trained but could not be loaded again.
+
+### Not carried over
+- PyCaret, TPOT, AutoKeras and AutoGluon's time-series predictor. See section 6.1 of the
+  documentation.
+
 ## [5.12.0] - 2026-11-04
 
 ### Added

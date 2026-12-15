@@ -29,6 +29,16 @@ except Exception as e:
     print(f"Failed to load model: {{e}}")
     model = None
 
+def match_signature(df):
+    # JSON writes 3.0 as 3 and an empty value as null; mlflow refuses both in a decimal column.
+    schema = model.metadata.get_input_schema()
+    if schema is None or not schema.has_input_names():
+        return df
+    for column in schema.inputs:
+        if column.name in df.columns and getattr(column.type, "name", "") in ("double", "float"):
+            df[column.name] = pd.to_numeric(df[column.name]).astype(column.type.to_pandas())
+    return df
+
 @app.get("/health")
 def health_check():
     return {{"status": "Healthy", "model_loaded": model is not None}}
@@ -58,7 +68,7 @@ async def predict(request: Request):
         raise HTTPException(status_code=400, detail="Empty payload: no rows to score.")
 
     try:
-        df = pd.DataFrame(records)
+        df = match_signature(pd.DataFrame(records))
         predictions = model.predict(df)
     except (ValueError, KeyError, TypeError) as invalid_input:
         # Missing or malformed columns are the caller's problem, not a server fault.
@@ -71,7 +81,10 @@ async def predict(request: Request):
             raise HTTPException(status_code=400, detail=detail)
         raise HTTPException(status_code=500, detail=detail)
 
-    if hasattr(predictions, "tolist"):
+    if isinstance(predictions, pd.DataFrame):
+        # Models with several targets answer one named value per target.
+        predictions = predictions.to_dict(orient="records")
+    elif hasattr(predictions, "tolist"):
         predictions = predictions.tolist()
     else:
         predictions = list(predictions)
@@ -87,7 +100,7 @@ DOCKERFILE_CODE = """FROM python:3.13-slim
 WORKDIR /app
 
 # Install system dependencies if required by some ML libraries (like lightgbm)
-RUN apt-get update && apt-get install -y libgomp1 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y {packages} && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -147,7 +160,9 @@ def build_bundle_dir(model_name: str, version: str, dest_dir: str) -> str:
         handle.write("\n".join(sorted(final_reqs)))
 
     with open(os.path.join(dest_dir, "Dockerfile"), "w", encoding="utf-8") as handle:
-        handle.write(DOCKERFILE_CODE)
+        # H2O models predict on a local Java cluster; nothing else here needs a JRE.
+        needs_java = any(req.split("==")[0] == "h2o" for req in final_reqs)
+        handle.write(DOCKERFILE_CODE.format(packages="libgomp1 default-jre-headless" if needs_java else "libgomp1"))
 
     return dest_dir
 
@@ -246,10 +261,10 @@ def stop_local_service(handle: dict) -> None:
         if sys.platform == "win32":
             # Inside a venv, python.exe is a launcher that starts the real interpreter as a
             # child; terminating only the launcher left uvicorn listening on its port.
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                capture_output=True, check=False,
-            )
+            # Waiting for the child too matters: it may hold the port a moment longer.
+            from src.tracking.manager import terminate_process_tree
+
+            terminate_process_tree(process.pid)
         else:
             process.terminate()
         try:

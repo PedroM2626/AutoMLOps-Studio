@@ -1,0 +1,96 @@
+"""Lale: Hyperopt over a small planned pipeline of scikit-learn operators."""
+from __future__ import annotations
+
+import logging
+import os
+import time
+
+import joblib
+import pandas as pd
+
+from src.engines.external.base import TrainResult, TrainSpec
+
+logger = logging.getLogger(__name__)
+
+_CLASSIFICATION_METRICS = {
+    "f1": "f1_weighted", "precision": "precision_weighted", "recall": "recall_weighted",
+}
+_REGRESSION_METRICS = {
+    "rmse": "neg_root_mean_squared_error", "mae": "neg_mean_absolute_error",
+}
+
+
+def _encoder(frame: pd.DataFrame):
+    """Numbers are imputed, everything else becomes ordinal codes: the operators below are
+    plain scikit-learn estimators. Fitted on the training rows and saved with the model, so a
+    prediction never depends on the batch it arrives in."""
+    from sklearn.compose import ColumnTransformer
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import OrdinalEncoder
+
+    numeric = [c for c in frame.columns if pd.api.types.is_numeric_dtype(frame[c])]
+    other = [c for c in frame.columns if c not in numeric]
+    return ColumnTransformer([
+        ("numeric", SimpleImputer(strategy="median", keep_empty_features=True), numeric),
+        ("categorical", make_pipeline(
+            SimpleImputer(strategy="constant", fill_value="missing"),
+            OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
+        ), other),
+    ])
+
+
+def train(spec: TrainSpec, model_dir: str) -> TrainResult:
+    from lale.lib.lale import Hyperopt
+    from lale.lib.sklearn import (
+        PCA, LinearRegression, LogisticRegression, MinMaxScaler, RandomForestClassifier, RandomForestRegressor,
+    )
+    from sklearn.preprocessing import LabelEncoder
+
+    target = spec.targets[0]
+    encoder = _encoder(spec.frame[spec.features])
+    features = encoder.fit_transform(spec.frame[spec.features])
+    labels = spec.frame[target]
+    label_encoder = None
+    if spec.is_classification:
+        label_encoder = LabelEncoder()
+        labels = label_encoder.fit_transform(labels)
+        planned = (MinMaxScaler | PCA) >> (LogisticRegression | RandomForestClassifier)
+        scoring = _CLASSIFICATION_METRICS.get(spec.metric or "", "accuracy")
+    else:
+        labels = labels.to_numpy()
+        planned = (MinMaxScaler | PCA) >> (LinearRegression | RandomForestRegressor)
+        scoring = _REGRESSION_METRICS.get(spec.metric or "", "r2")
+
+    # Lale's own time limits are not usable: max_eval_time starts one process per trial, and
+    # max_opt_time answers a timeout with sys.exit(0). The budget bounds the number of
+    # evaluations instead of the wall clock, and the app says so next to the field.
+    evaluations = 10 if spec.time_budget >= 300 else 5
+    logger.info("Lale: %d evaluations (cross-validated %s)", evaluations, scoring)
+    optimizer = Hyperopt(
+        estimator=planned, max_evals=evaluations, cv=max(3, spec.folds), scoring=scoring,
+        show_progressbar=False, verbose=False,
+    )
+    started = time.time()
+    trained = optimizer.fit(features, labels)
+    best = trained.get_pipeline()
+    if best is None:
+        raise RuntimeError("Lale found no pipeline that trains on this data.")
+
+    board = trained.summary()
+    board = board[board["status"] == "ok"] if "status" in board.columns else board
+    rows = []
+    for name, entry in board.iterrows():
+        operators = " >> ".join(step.name() for step in trained.get_pipeline(pipeline_name=name).steps_list())
+        rows.append({"model": f"{name}: {operators}", "score": -float(entry["loss"]), "metric": scoring})
+    leaderboard = pd.DataFrame(rows).sort_values("score", ascending=False, ignore_index=True)
+
+    joblib.dump({"encoder": encoder, "model": best, "label_encoder": label_encoder},
+                os.path.join(model_dir, "model.joblib"))
+    return TrainResult(
+        best_model=" >> ".join(step.name() for step in best.steps_list()),
+        leaderboard=leaderboard,
+        serving={"file": "model.joblib"},
+        packages=["lale", "scikit-learn"],
+        params={"evaluations": evaluations, "search_seconds": round(time.time() - started, 1)},
+    )

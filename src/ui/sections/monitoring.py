@@ -171,6 +171,10 @@ def render():
 
                     if selected_model_name and selected_version:
                         loaded_pipeline = load_registered_model(selected_model_name, selected_version)
+                        if hasattr(loaded_pipeline, "manifest"):
+                            loaded_pipeline = None
+                            st.warning("These tests retrain the model many times, so they only run on models of the "
+                                       "Studio engine. This one was trained by an external engine.")
                 else:
                     uploaded_model = st.file_uploader("Upload Model (.pkl, .joblib, .onnx)", type=["pkl", "joblib", "onnx"])
                     if uploaded_model:

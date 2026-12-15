@@ -1,7 +1,10 @@
 """Experiments section."""
+import os
+
 from src.ui.common import (
     TrainingJobManager,
     get_cached_all_runs,
+    get_cached_registered_models,
     get_cached_run_details,
     register_model_from_run,
     st,
@@ -14,6 +17,9 @@ from src.ui.components import (
 
 
 def render():
+    from src.engines.external.catalog import label as engine_label
+    from src.ui.external import comparison_tables
+
     jm: TrainingJobManager = st.session_state['job_manager']
 
     @st.fragment(run_every=5.0)
@@ -90,7 +96,8 @@ def render():
         completed_with_score = [j for j in jobs if j.best_score is not None]
         if len(completed_with_score) >= 2:
             comp_df = pd.DataFrame([
-                {"Experiment": j.name[:25], "Best Score": j.best_score, "Task": j.config.get('task','?'),
+                # The id keeps two jobs with the same name apart: one shared label would add their scores up.
+                {"Experiment": f"{j.name} ({j.job_id[:4]})", "Best Score": j.best_score, "Task": j.config.get('task','?'),
                  "Metric": j.config.get('optimization_metric','?')}
                 for j in sorted(completed_with_score, key=lambda x: x.best_score, reverse=True)
             ])
@@ -110,6 +117,12 @@ def render():
                 )
                 fig_cmp.update_traces(marker_line_width=0)
                 st.plotly_chart(fig_cmp, use_container_width=True, key="global_cmp_chart")
+
+        # The chart above mixes scores from different validations. These tables only put side by
+        # side jobs that were measured on exactly the same held-out rows.
+        for title, table in comparison_tables(jobs).items():
+            with st.expander(f"⚖️ Same holdout: {title}", expanded=True):
+                st.dataframe(table, use_container_width=True, hide_index=True)
 
         if not visible_jobs:
             st.warning("No experiments match the current filters.")
@@ -148,7 +161,7 @@ def render():
                 # ──── Action buttons ────
                 btn_cols = st.columns([1, 1, 1, 1, 1, 2])
                 with btn_cols[0]:
-                    if job.status == JobStatus.RUNNING:
+                    if job.status == JobStatus.RUNNING and job.can_pause:
                         if st.button("⏸ Pause", key=f"pause_{job.job_id}"):
                             jm.pause_job(job.job_id)
                             st.rerun()
@@ -176,6 +189,7 @@ def render():
                     st.error(f"**Error:** {job.error_msg}")
 
                 # ──── Detail sub-tabs ────
+                is_external_job = job.config.get('type') == 'external'
                 detail_tabs = st.tabs(["📊 Overview", "📈 Progress", "🖥 Logs", "🏆 Results", "🔬 MLflow Details", "📦 Register"])
 
                 # ── Tab 0: Overview ──
@@ -185,21 +199,25 @@ def render():
                         st.markdown("**Training Pipeline Stage**")
                         render_training_mini_pipeline(job.logs or [], job.status)
                     with _ov_info_col:
-                        _trials_done = len(job.trials_data) if job.trials_data else 0
-                        # Calculate accurate total estimated trials based on models per preset
-                        _n_trials_per_model = job.config.get('n_trials', 20) or 20
-                        _preset_name = job.config.get('preset', 'medium')
-                        _models_map = {'test': 2, 'fast': 5, 'medium': 10, 'high': 17}
-
-                        if _preset_name == 'custom':
-                            _sel_models = job.config.get('selected_models')
-                            _n_models = len(_sel_models) if isinstance(_sel_models, list) else 1
+                        if is_external_job:
+                            st.markdown(f"**Engine:** {engine_label(job.engine)}")
+                            st.markdown(f"**Time budget:** {job.config.get('time_budget')} s")
                         else:
-                            _n_models = _models_map.get(_preset_name, 10)
+                            _trials_done = len(job.trials_data) if job.trials_data else 0
+                            # Calculate accurate total estimated trials based on models per preset
+                            _n_trials_per_model = job.config.get('n_trials', 20) or 20
+                            _preset_name = job.config.get('preset', 'medium')
+                            _models_map = {'test': 2, 'fast': 5, 'medium': 10, 'high': 17}
 
-                        _est_trials = _n_trials_per_model * _n_models
+                            if _preset_name == 'custom':
+                                _sel_models = job.config.get('selected_models')
+                                _n_models = len(_sel_models) if isinstance(_sel_models, list) else 1
+                            else:
+                                _n_models = _models_map.get(_preset_name, 10)
 
-                        render_pipeline_progress_ring(_trials_done, _est_trials, is_done=(job.status == JobStatus.COMPLETED))
+                            _est_trials = _n_trials_per_model * _n_models
+
+                            render_pipeline_progress_ring(_trials_done, _est_trials, is_done=(job.status == JobStatus.COMPLETED))
 
                     ov1, ov2 = st.columns(2)
                     with ov1:
@@ -208,6 +226,10 @@ def render():
                         st.markdown(f"**Duration:** {job.duration_str}")
                         if job.best_score is not None:
                             st.metric("Best Score", f"{job.best_score:.4f}")
+                            best_info = job.config.get('best_params') or {}
+                            if is_external_job and best_info.get('score_metric'):
+                                st.caption(f"{best_info['score_metric']}, from the {best_info['score_source']}. "
+                                           "Errors are shown as negative numbers: higher is always better.")
                         if job.mlflow_run_id:
                             st.markdown(f"**MLflow Run:** `{job.mlflow_run_id}`")
                         if job.mlflow_experiment:
@@ -216,6 +238,7 @@ def render():
                         cfg_job = job.config
                         st.markdown("**Configuration:**")
                         st.json({
+                            "engine": engine_label(job.engine),
                             "task": cfg_job.get("task"),
                             "target": cfg_job.get("target"),
                             "preset": cfg_job.get("preset"),
@@ -258,6 +281,10 @@ def render():
 
                         with st.expander("All Trials Table"):
                             st.dataframe(df_t.dropna(axis=1, how='all'), use_container_width=True)
+                    elif is_external_job:
+                        if not job.model_summaries:
+                            st.info("The engine runs its own search. Its leaderboard appears here when it "
+                                    "finishes; the Logs tab shows what it is doing.")
                     else:
                         st.info("Waiting for first trial to complete…")
 
@@ -309,14 +336,15 @@ def render():
                             with st.expander(f"📊 Report: {display_m_name} (Score: {rep.get('score', 0):.4f})", expanded=True):
                                 r1, r2 = st.columns([1, 2])
                                 with r1:
-                                    st.markdown("**Validation Metrics**")
+                                    st.markdown("**Holdout Metrics**" if is_external_job else "**Validation Metrics**")
                                     rep_metrics = rep.get('metrics', {})
                                     if rep_metrics:
                                         met_df = pd.DataFrame(list(rep_metrics.items()), columns=['Metric', 'Value'])
                                         met_df = met_df[met_df['Metric'] != 'confusion_matrix']
                                         st.table(met_df)
                                     st.markdown(f"**MLflow Run:** `{rep.get('run_id', 'N/A')}`")
-                                    st.markdown(f"**Best Trial:** {rep.get('best_trial_number', 'N/A')}")
+                                    if not is_external_job:
+                                        st.markdown(f"**Best Trial:** {rep.get('best_trial_number', 'N/A')}")
 
                                     constituents = rep.get('constituents', [])
                                     if constituents:
@@ -355,7 +383,7 @@ def render():
                                                         try:
                                                             import mlflow
                                                             from src.deploy.hf_deploy import deploy_to_huggingface
-                                                            import tempfile, os
+                                                            import tempfile
                                                             run_id = rep.get('run_id')
                                                             if run_id:
                                                                 with tempfile.TemporaryDirectory() as tmp_dir:
@@ -466,7 +494,6 @@ def render():
                                         st.rerun()
                                 with rcols[1]:
                                     if st.button("🗑 Reset DB", key=f"t4_rst_{job.job_id}"):
-                                        import os
                                         if os.path.exists("mlflow.db"): os.remove("mlflow.db")
                                         st.rerun()
                             else:
@@ -505,7 +532,6 @@ def render():
 
                                 st.divider()
                                 if st.button("🗑 Reset MLflow Database", key=f"g_rst_t4_{job.job_id}"):
-                                    import os
                                     if os.path.exists("mlflow.db"):
                                         os.remove("mlflow.db")
                                         st.rerun()
@@ -527,6 +553,7 @@ def render():
                             with st.spinner("Registering..."):
                                 success = register_model_from_run(job.mlflow_run_id, reg_name)
                             if success:
+                                get_cached_registered_models.clear()  # or the other pages miss it for minutes
                                 st.success(f"✅ Model **{reg_name}** registered! Check the **Model Registry & Deploy** tab.")
                             else:
                                 st.error("Registration failed. Ensure the run has a logged model artifact.")
@@ -535,12 +562,15 @@ def render():
                         st.markdown("#### 📤 Export & External Deploy")
                         onnx_col, hf_col = st.columns(2)
                         with onnx_col:
-                            if st.button("🔌 Export to ONNX", key=f"onnx_btn_{job.job_id}"):
+                            if is_external_job:
+                                st.caption("ONNX export only covers models of the Studio engine. Register this "
+                                           "model to download it as an API bundle.")
+                            elif st.button("🔌 Export to ONNX", key=f"onnx_btn_{job.job_id}"):
                                 with st.spinner("Converting to ONNX..."):
                                     try:
                                         from mlflow.sklearn import load_model as ml_load_skl
-                                        model_uri = f"runs:/{job.mlflow_run_id}/model"
-                                        skl_model = ml_load_skl(model_uri)
+                                        from src.tracking.mlflow import logged_model_uri
+                                        skl_model = ml_load_skl(logged_model_uri(job.mlflow_run_id))
 
                                         from src.engines.classical import AutoMLTrainer
                                         t_onnx = AutoMLTrainer(task_type=job.config.get('task', 'classification'))
@@ -573,16 +603,10 @@ def render():
                                             # Download model from MLflow to a temp directory
                                             import tempfile
                                             with tempfile.TemporaryDirectory() as tmp_dir:
-                                                from mlflow.sklearn import load_model as ml_load_skl
-                                                model_uri = f"runs:/{job.mlflow_run_id}/model"
-                                                skl_model = ml_load_skl(model_uri)
-
-                                                import os
-                                                save_path = os.path.join(tmp_dir, "model")
-                                                # We don't necessarily need to re-save if we have the local path, 
-                                                # but MLflow download_artifacts is better
                                                 import mlflow
-                                                local_model_path = mlflow.artifacts.download_artifacts(run_id=job.mlflow_run_id, artifact_path="model", dst_path=tmp_dir)
+                                                from src.tracking.mlflow import logged_model_uri
+                                                local_model_path = mlflow.artifacts.download_artifacts(
+                                                    artifact_uri=logged_model_uri(job.mlflow_run_id), dst_path=tmp_dir)
 
                                                 # Deploy using our utility
                                                 from src.deploy.hf_deploy import deploy_to_huggingface
@@ -590,7 +614,9 @@ def render():
                                                     model_path=local_model_path,
                                                     repo_id=hf_repo,
                                                     token=hf_token,
-                                                    task=job.config.get('task', 'classification')
+                                                    engine=job.engine,
+                                                    model_card_data={'task': job.config.get('task', 'classification'),
+                                                                     'engine': job.engine}
                                                 )
                                                 st.success(f"Model pushed! [View on HF Hub]({repo_url})")
                                         except Exception as e:
@@ -618,6 +644,7 @@ def render():
                     reg_name_hist = st.text_input("Registry Name", value=f"model_{run_id_sel[:6]}", key="hist_reg_name")
                     if st.button("Register Selected Run", key="hist_reg_btn"):
                         if register_model_from_run(run_id_sel, reg_name_hist):
+                            get_cached_registered_models.clear()
                             st.success(f"Model {reg_name_hist} registered!")
                             st.rerun()
             else:

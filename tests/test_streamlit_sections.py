@@ -1,5 +1,9 @@
+from pathlib import Path
+
 import pytest
 from streamlit.testing.v1 import AppTest
+
+APP = Path(__file__).resolve().parent.parent / "app.py"
 
 SECTIONS = [
     "🏠 Overview",
@@ -16,7 +20,7 @@ SECTIONS = [
 @pytest.mark.parametrize("section", SECTIONS)
 def test_every_section_renders_without_exceptions(section):
     """Each section module (src/ui/sections) must run on a fresh session."""
-    at = AppTest.from_file("app.py", default_timeout=60)
+    at = AppTest.from_file(str(APP), default_timeout=60)
     at.session_state["main_nav"] = section
     at.run()
     assert not at.exception, [e.value for e in at.exception]

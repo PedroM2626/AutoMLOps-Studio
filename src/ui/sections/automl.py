@@ -19,6 +19,7 @@ from src.ui.common import (
     st,
     time,
 )
+from src.ui import external
 from src.ui.components import (
     prepare_multi_dataset,
     render_pipeline_header,
@@ -67,7 +68,7 @@ def render():
             model_source_local = cfg_local.get('model_source', 'Standard AutoML (Scikit-Learn/XGBoost/Transformers)')
             mode_sel_local = cfg_local.get('mode_selection', 'Automatic (Preset)')
             models_local = cfg_local.get('selected_models')
-            model_ready = (
+            model_ready = external.is_ready(cfg_local) if external.is_external(cfg_local) else (
                 model_source_local != 'Standard AutoML (Scikit-Learn/XGBoost/Transformers)'
                 or mode_sel_local != 'Manual (Select)'
                 or bool(models_local)
@@ -79,6 +80,9 @@ def render():
                 return ds_ready, "Configure datasets in Step 1 (Data)."
             if step_index == 2:
                 return ds_ready and task_ready, "Set datasets and task before Models."
+            if step_index >= 3 and external.is_external(cfg_local):
+                # The engine runs its own optimization and validation, so nothing else is asked.
+                return ds_ready and task_ready and model_ready, "Complete the engine settings in Step 3 (Models)."
             if step_index == 3:
                 return ds_ready and task_ready and model_ready, "Complete model source/selection before Optimization."
             if step_index == 4:
@@ -441,23 +445,28 @@ def render():
                 cfg['semi_supervised'] = False
                 task_list = SUPERVISED_TASKS if learn_type == "Supervised" else UNSUP_TASKS
 
-            data_type_opts = ["Tabular", "Sequential", "Text"]
+            data_type_opts = ["Tabular", "Sequential", "Text", "Multimodal"]
             current_dt_label = "Tabular"
             if cfg.get('data_type') == 'sequential': current_dt_label = "Sequential"
             elif cfg.get('data_type') == 'text': current_dt_label = "Text"
+            elif cfg.get('data_type') == 'multimodal': current_dt_label = "Multimodal"
 
             data_type_sel = st.radio(
                 "Data Type",
                 data_type_opts,
                 index=data_type_opts.index(current_dt_label),
                 horizontal=True,
-                key="wiz_data_type"
+                key="wiz_data_type",
+                help="Multimodal mixes numbers, categories, text and images in one table. "
+                     "Only an external engine (AutoGluon) trains it."
             )
 
             if data_type_sel == "Sequential":
                 cfg['data_type'] = 'sequential'
             elif data_type_sel == "Text":
                 cfg['data_type'] = 'text'
+            elif data_type_sel == "Multimodal":
+                cfg['data_type'] = 'multimodal'
             else:
                 cfg['data_type'] = 'tabular'
 
@@ -552,16 +561,24 @@ def render():
                     ["'Automatic' tests all models", "Manual selection = faster runs", "Ensemble combines multiple models"]
                 )
 
+            source_options = ["Standard AutoML (Scikit-Learn/XGBoost/Transformers)", external.MODEL_SOURCE,
+                              "Model Registry (Registered)", "Local Upload (.pkl)"]
+            if cfg.get('data_type') == 'multimodal':
+                source_options = [external.MODEL_SOURCE]
+            current_source = cfg.get('model_source')
             model_source = st.radio(
                 "Model Source",
-                ["Standard AutoML (Scikit-Learn/XGBoost/Transformers)", "Model Registry (Registered)", "Local Upload (.pkl)"],
-                index=["Standard AutoML (Scikit-Learn/XGBoost/Transformers)", "Model Registry (Registered)", "Local Upload (.pkl)"].index(cfg.get('model_source', 'Standard AutoML (Scikit-Learn/XGBoost/Transformers)')),
+                source_options,
+                index=source_options.index(current_source) if current_source in source_options else 0,
                 horizontal=True,
                 key="wiz_model_source"
             )
             cfg['model_source'] = model_source
 
-            if model_source == "Standard AutoML (Scikit-Learn/XGBoost/Transformers)":
+            if model_source == external.MODEL_SOURCE:
+                external.render_engine_settings(cfg, get_cached_datasets, get_cached_versions, datalake.base_path)
+
+            elif model_source == "Standard AutoML (Scikit-Learn/XGBoost/Transformers)":
                 # ── Model Selection Mode ──────────────────────────────────────
                 st.markdown("<br>", unsafe_allow_html=True)
 
@@ -854,7 +871,12 @@ def render():
                 if reg_models_list:
                     base_name = st.selectbox("Registered Model", [m.name for m in reg_models_list], key="wiz_reg_model")
                     details = get_model_details(base_name)
-                    if details and details.get('source'):
+                    if details and (details.get('tags') or {}).get('external_engine') == 'true':
+                        cfg['selected_models'] = None
+                        cfg['custom_models'] = {}
+                        st.error(f"**{base_name}** was trained by an external engine and cannot be refitted here. "
+                                 "To train it again, choose that engine as the model source.")
+                    elif details and details.get('source'):
                         cfg['selected_models'] = [base_name]
                         cfg['custom_models'] = {base_name: details['source']}
                         st.info(f"Model **{base_name}** v{details['version']} will be refitted as the search candidate.")
@@ -905,9 +927,30 @@ def render():
                     st.session_state['automl_config'] = cfg
                     st.rerun()
             with col_fwd:
-                if st.button("Next: Optimization →", type="primary", key="step2_next"):
+                if external.is_external(cfg):
+                    if st.button("Next: Review & Submit →", type="primary", key="step2_next_external",
+                                 disabled=not external.is_ready(cfg)):
+                        st.session_state['automl_step'] = 6
+                        st.session_state['automl_config'] = cfg
+                        st.rerun()
+                elif st.button("Next: Optimization →", type="primary", key="step2_next"):
                     st.session_state['automl_step'] = 3
                     st.session_state['automl_config'] = cfg
+                    st.rerun()
+
+        # ════════════════════════════════════════════════════════════════
+        # STEPS 3 to 5 configure the Studio's own search: external jobs skip them
+        # ════════════════════════════════════════════════════════════════
+        elif cur_step in (3, 4, 5) and external.is_external(cfg):
+            st.info("This step does not apply to external engines: they run their own optimization and validation.")
+            col_back, col_fwd, _ = st.columns([1, 1, 5])
+            with col_back:
+                if st.button("← Back", key="step_external_back"):
+                    st.session_state['automl_step'] = 2
+                    st.rerun()
+            with col_fwd:
+                if st.button("Next: Review & Submit →", type="primary", key="step_external_next"):
+                    st.session_state['automl_step'] = 6
                     st.rerun()
 
         # ════════════════════════════════════════════════════════════════
@@ -1366,24 +1409,36 @@ def render():
                     ["Validate target and split before submit", "Use clear experiment names", "Track live logs in Experiments tab"]
                 )
 
-            opt_labels = {"bayesian": "Bayesian Optimization", "random": "Random Search", "grid": "Grid Search", "hyperband": "Hyperband"}
-            sel_mods_disp = ", ".join(cfg.get('selected_models') or ["All (Automatic)"])
-            st.markdown(f"""
-            <div class='summary-card'>
-              <div class='summary-row'><span class='summary-key'>📊 Dataset(s)</span><span class='summary-val'>{", ".join(cfg.get('ds_list', ["-"]))}</span></div>
-              <div class='summary-row'><span class='summary-key'>🎯 Task</span><span class='summary-val'>{task.replace("_", " ").title()}</span></div>
-              <div class='summary-row'><span class='summary-key'>🤖 Models</span><span class='summary-val'>{sel_mods_disp}</span></div>
-              <div class='summary-row'><span class='summary-key'>⚡ Optimization</span><span class='summary-val'>{opt_labels.get(cfg.get('optimization_mode','bayesian'), 'Bayesian')}</span></div>
-              <div class='summary-row'><span class='summary-key'>🏃 Preset</span><span class='summary-val'>{cfg.get('training_preset','medium').capitalize()}</span></div>
-              <div class='summary-row'><span class='summary-key'>🛡️ Validation</span><span class='summary-val'>{cfg.get('val_strategy_ui', 'Automatic (Recommended)')}</span></div>
-              <div class='summary-row'><span class='summary-key'>📈 Metric</span><span class='summary-val'>{cfg.get('optimization_metric','accuracy').upper()}</span></div>
-            </div>""", unsafe_allow_html=True)
+            if external.is_external(cfg):
+                if external.is_ready(cfg):
+                    external.render_summary(cfg)
+                else:
+                    st.error(external.problem(cfg))
+            else:
+                opt_labels = {"bayesian": "Bayesian Optimization", "random": "Random Search", "grid": "Grid Search", "hyperband": "Hyperband"}
+                sel_mods_disp = ", ".join(cfg.get('selected_models') or ["All (Automatic)"])
+                st.markdown(f"""
+                <div class='summary-card'>
+                  <div class='summary-row'><span class='summary-key'>📊 Dataset(s)</span><span class='summary-val'>{", ".join(cfg.get('ds_list', ["-"]))}</span></div>
+                  <div class='summary-row'><span class='summary-key'>🎯 Task</span><span class='summary-val'>{task.replace("_", " ").title()}</span></div>
+                  <div class='summary-row'><span class='summary-key'>🤖 Models</span><span class='summary-val'>{sel_mods_disp}</span></div>
+                  <div class='summary-row'><span class='summary-key'>⚡ Optimization</span><span class='summary-val'>{opt_labels.get(cfg.get('optimization_mode','bayesian'), 'Bayesian')}</span></div>
+                  <div class='summary-row'><span class='summary-key'>🏃 Preset</span><span class='summary-val'>{cfg.get('training_preset','medium').capitalize()}</span></div>
+                  <div class='summary-row'><span class='summary-key'>🛡️ Validation</span><span class='summary-val'>{cfg.get('val_strategy_ui', 'Automatic (Recommended)')}</span></div>
+                  <div class='summary-row'><span class='summary-key'>📈 Metric</span><span class='summary-val'>{cfg.get('optimization_metric','accuracy').upper()}</span></div>
+                </div>""", unsafe_allow_html=True)
 
             st.markdown("### 📥 Load & Prepare Data")
             sel_cfgs = cfg.get('selected_configs', [])
             if not sel_cfgs:
                 st.error("No datasets configured. Go back to Step 1.")
             else:
+                # The loaded rows outlive the experiment, so they are only reused for the very
+                # same data configuration; the task alone would train on the previous dataset.
+                data_key = repr((task, sel_cfgs, cfg.get('target'), cfg.get('date_col'),
+                                 cfg.get('is_time_series', False), cfg.get('schema_overrides')))
+                if st.session_state.get('train_df_key') not in (None, data_key):
+                    st.session_state.pop('train_df', None)
                 if 'train_df' not in st.session_state or st.session_state.get('current_task') != task:
                     if st.button("📥 Load and Prepare Data", key="wiz_load_btn"):
                         with st.spinner("Loading & preparing data..."):
@@ -1399,6 +1454,7 @@ def render():
                             st.session_state['train_df'] = t_df
                             st.session_state['test_df'] = te_df
                             st.session_state['current_task'] = task
+                            st.session_state['train_df_key'] = data_key
                             st.session_state['target_active'] = cfg.get('target')
                         st.success(f"✅ Data loaded — {t_df.shape[0]:,} train rows × {t_df.shape[1]} cols")
                         st.rerun()
@@ -1437,11 +1493,12 @@ def render():
                 col_back2, col_sub, _ = st.columns([1, 2, 4])
                 with col_back2:
                     if st.button("← Back", key="step6_back"):
-                        st.session_state['automl_step'] = 5
+                        st.session_state['automl_step'] = 2 if external.is_external(cfg) else 5
                         st.session_state['automl_config'] = cfg
                         st.rerun()
                 with col_sub:
-                    if st.button("🚀 Submit Experiment", key="wiz_submit_btn", type="primary"):
+                    if st.button("🚀 Submit Experiment", key="wiz_submit_btn", type="primary",
+                                 disabled=external.is_external(cfg) and not external.is_ready(cfg)):
                         if task in ["multi_label", "multi_task", "multi_regression", "survival_analysis", "uplift_modeling"] and (not isinstance(target, list) or len(target) < 2):
                             st.error(f"Please select at least two target columns for {task.replace('_', ' ').title()} tasks.")
                             st.stop()
@@ -1492,6 +1549,8 @@ def render():
                             'dagshub_user': os.environ.get('MLFLOW_TRACKING_USERNAME'),
                             'dagshub_token': os.environ.get('MLFLOW_TRACKING_PASSWORD'),
                         }
+                        if external.is_external(cfg):
+                            job_config.update(external.job_settings(cfg))
                         jm = st.session_state['job_manager']
                         job_id = jm.submit_job(job_config, name=clean_exp_name)
                         st.success(f"✅ Experiment **{clean_exp_name}** submitted! (ID: `{job_id}`)")
@@ -1503,7 +1562,7 @@ def render():
                 col_back3, _ = st.columns([1, 6])
                 with col_back3:
                     if st.button("← Back", key="step6_back_nodata"):
-                        st.session_state['automl_step'] = 5
+                        st.session_state['automl_step'] = 2 if external.is_external(cfg) else 5
                         st.session_state['automl_config'] = cfg
                         st.rerun()
 
@@ -1547,9 +1606,13 @@ def render():
         col_cv_main, col_cv_side = st.columns([2, 1])
         with col_cv_main:
             st.markdown("#### 2. Model & Data Configuration")
+            cv_engine = external.render_vision_engine(cv_task)
+            cv_external = cv_engine != 'studio'
             # --- Backbone Selection ---
             backbones = ['resnet18', 'resnet50', 'mobilenet_v2', 'efficientnet_b0', 'densenet121', 'vgg16']
-            if cv_task in ['image_classification', 'image_multi_label', 'image_anomaly_detection']:
+            if cv_external:
+                selected_backbone = None
+            elif cv_task in ['image_classification', 'image_multi_label', 'image_anomaly_detection']:
                 selected_backbone = st.selectbox("Network Backbone", backbones, index=0, key="cv_backbone",
                     help="Choose the CNN architecture to act as the feature extractor.")
             else:
@@ -1581,7 +1644,11 @@ def render():
                         label_csv_path = os.path.join(datalake.base_path, csv_ds_sel, csv_ver_sel)
 
             data_dir = None
-            if cv_upload_path and cv_upload_path.endswith('.zip'):
+            if cv_external:
+                # The job unpacks its own copy of the archive, so nothing is extracted here.
+                external.render_vision_settings(cv_task, cv_engine, cv_upload_path, label_csv_path,
+                                                mlflow.get_tracking_uri())
+            elif cv_upload_path and cv_upload_path.endswith('.zip'):
                 import zipfile
                 import shutil
                 temp_extract_dir = "temp_cv_dataset"
@@ -1618,34 +1685,37 @@ def render():
             elif cv_upload_path:
                 st.error("Selected image archive must be a ZIP file.")
 
-            # --- Augmentation ---
-            with st.expander("🛠️ Data Augmentation"):
-                st.write("Apply random transformations to reduce overfitting.")
-                aug_cols = st.columns(3)
-                do_hflip = aug_cols[0].checkbox("Horizontal Flip", True, key="aug_hflip")
-                do_vflip = aug_cols[1].checkbox("Vertical Flip", False, key="aug_vflip")
-                do_jitter = aug_cols[2].checkbox("Color Jitter", True, key="aug_jitter")
-                rot_deg = st.slider("Random Rotation (degrees)", 0, 90, 15, key="aug_rot")
-                do_crop = st.checkbox("Random Resized Crop", False, key="aug_crop")
+            if not cv_external:
+                # --- Augmentation ---
+                with st.expander("🛠️ Data Augmentation"):
+                    st.write("Apply random transformations to reduce overfitting.")
+                    aug_cols = st.columns(3)
+                    do_hflip = aug_cols[0].checkbox("Horizontal Flip", True, key="aug_hflip")
+                    do_vflip = aug_cols[1].checkbox("Vertical Flip", False, key="aug_vflip")
+                    do_jitter = aug_cols[2].checkbox("Color Jitter", True, key="aug_jitter")
+                    rot_deg = st.slider("Random Rotation (degrees)", 0, 90, 15, key="aug_rot")
+                    do_crop = st.checkbox("Random Resized Crop", False, key="aug_crop")
 
-                aug_config = {
-                    'horizontal_flip': do_hflip,
-                    'vertical_flip': do_vflip,
-                    'color_jitter': do_jitter,
-                    'random_rotation': rot_deg,
-                    'random_crop': do_crop
-                }
+                    aug_config = {
+                        'horizontal_flip': do_hflip,
+                        'vertical_flip': do_vflip,
+                        'color_jitter': do_jitter,
+                        'random_rotation': rot_deg,
+                        'random_crop': do_crop
+                    }
 
-        with col_cv_side:
-            st.markdown("#### 3. Hyperparameters")
-            epochs = st.number_input("Epochs", 1, 100, 10, key="cv_epochs")
-            batch_size = st.selectbox("Batch Size", [4, 8, 16, 32, 64], index=2, key="cv_batch")
-            lr_cv = st.number_input("Learning Rate", 0.0001, 0.1, 0.001, format="%.4f", key="cv_lr")
-            optimizer = st.selectbox("Optimizer", ["adam", "sgd", "rmsprop"], index=0, key="cv_opt")
-            val_split = st.slider("Validation Split (%)", 5, 40, 20, key="cv_val_split") / 100.0
+        start_btn = False
+        if not cv_external:
+            with col_cv_side:
+                st.markdown("#### 3. Hyperparameters")
+                epochs = st.number_input("Epochs", 1, 100, 10, key="cv_epochs")
+                batch_size = st.selectbox("Batch Size", [4, 8, 16, 32, 64], index=2, key="cv_batch")
+                lr_cv = st.number_input("Learning Rate", 0.0001, 0.1, 0.001, format="%.4f", key="cv_lr")
+                optimizer = st.selectbox("Optimizer", ["adam", "sgd", "rmsprop"], index=0, key="cv_opt")
+                val_split = st.slider("Validation Split (%)", 5, 40, 20, key="cv_val_split") / 100.0
 
-            st.markdown("<br>", unsafe_allow_html=True)
-            start_btn = st.button("🚀 Start Training", type="primary", use_container_width=True, key="cv_start_btn")
+                st.markdown("<br>", unsafe_allow_html=True)
+                start_btn = st.button("🚀 Start Training", type="primary", use_container_width=True, key="cv_start_btn")
 
         # ------------------------------------------------------------------
         # Training Execution

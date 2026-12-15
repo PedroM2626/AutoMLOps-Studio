@@ -1,5 +1,6 @@
 import mlflow
 import mlflow.sklearn
+import numpy as np
 import os
 import pandas as pd
 from dotenv import load_dotenv
@@ -124,6 +125,42 @@ def _resolve_logged_model_artifact_path(run_id: str) -> str:
     return "model"
 
 
+def logged_model_uri(run_id: str) -> str:
+    """URI of the model a run logged, whatever name it was logged under."""
+    return f"runs:/{run_id}/{_resolve_logged_model_artifact_path(run_id)}"
+
+
+class ExternalEngineModel:
+    """A registered external engine model behind the interface the app's pages call.
+
+    `raw` is the MLflow pyfunc model. Rows are converted to the types its signature declares,
+    so a CSV or a form can be passed as it is.
+    """
+
+    def __init__(self, raw):
+        self.raw = raw
+        self._engine_model = raw.unwrap_python_model()
+        self.manifest = self._engine_model.manifest
+        self.targets = self.manifest["targets"]
+        if len(self.targets) == 1 and self.manifest.get("classes"):
+            self.classes_ = np.array(self.manifest["classes"][self.targets[0]])
+            self.predict_proba = self._predict_proba
+
+    def _rows(self, data):
+        from src.engines.external.runner import signature_frame
+
+        schema = self.manifest["features"]
+        names = [column["name"] for column in schema]
+        frame = data if isinstance(data, pd.DataFrame) else pd.DataFrame(data, columns=names)
+        return signature_frame(frame, schema)
+
+    def predict(self, data):
+        return np.asarray(self.raw.predict(self._rows(data)))
+
+    def _predict_proba(self, data):
+        return np.asarray(self.raw.predict(self._rows(data), params={"probabilities": True}))
+
+
 def register_model_from_run(run_id, model_name, artifact_path=None):
     """Register a model that was previously logged in a run."""
     try:
@@ -215,6 +252,11 @@ def load_registered_model(model_name, version=None):
             # function would make `mlflow` local and break the lookup above it.
             import mlflow.pytorch as mlflow_pytorch
             return mlflow_pytorch.load_model(model_uri)
+        if "sklearn" not in flavors and "python_function" in flavors:
+            model = mlflow.pyfunc.load_model(model_uri)
+            if (model.metadata.metadata or {}).get("external_engine"):
+                return ExternalEngineModel(model)
+            return model
         return mlflow.sklearn.load_model(model_uri)
     except Exception as e:
         print(f"Error loading registered model: {e}")

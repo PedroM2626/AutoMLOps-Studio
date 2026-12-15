@@ -1,4 +1,4 @@
-const { app, BrowserWindow, screen } = require('electron');
+const { app, BrowserWindow, screen, shell } = require('electron');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const os = require('os');
@@ -33,47 +33,65 @@ function findPort(preferred) {
   }));
 }
 
-function getPythonPath() {
-  // An explicit override wins, so installers can point at any interpreter.
-  const override = (process.env.AUTOMLOPS_PYTHON || '').trim();
-  if (override) {
-    console.log(`Using AUTOMLOPS_PYTHON: ${override}`);
-    return override;
+// Interpreter and packages shipped inside the installer (scripts/prepare_python_runtime.js).
+const RUNTIME_ROOT = app.isPackaged
+  ? path.join(process.resourcesPath, 'runtime')
+  : path.join(__dirname, 'runtime');
+
+function bundledPython() {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(RUNTIME_ROOT, 'runtime-manifest.json'), 'utf8'));
+    const executable = path.join(RUNTIME_ROOT, manifest.interpreter);
+    return fs.existsSync(executable) ? executable : null;
+  } catch {
+    return null;
   }
-
-  // Check for virtual environment first
-  const venvPath = os.platform() === 'win32' 
-    ? path.join(__dirname, 'venv', 'Scripts', 'python.exe')
-    : path.join(__dirname, 'venv', 'bin', 'python');
-
-  if (fs.existsSync(venvPath)) {
-    console.log(`Using virtual environment python: ${venvPath}`);
-    return venvPath;
-  }
-
-  // Fallback to system python
-  const pythonCmd = os.platform() === 'win32' ? 'python' : 'python3';
-  console.log(`Using system python: ${pythonCmd}`);
-  return pythonCmd;
 }
 
-// The installers do not bundle Python, so check up front that the interpreter exists and
-// can import Streamlit; otherwise the window would retry for 20 seconds and then show a
-// generic error with no hint of the cause. Returns null when fine, else a readable reason.
-function checkPython(pythonExecutable) {
-  const probe = spawnSync(pythonExecutable, ['-c', 'import streamlit'], {
-    shell: os.platform() === 'win32',
-    encoding: 'utf8',
-    timeout: 60000,
-  });
+function getPythonPath() {
+  // An explicit override wins: it is how someone points the app at an environment with
+  // AutoGluon, H2O and Lale, which the installer does not carry.
+  const override = (process.env.AUTOMLOPS_PYTHON || '').trim();
+  if (override) return { executable: override, source: 'AUTOMLOPS_PYTHON' };
+
+  // A source checkout uses its own venv before a runtime/ left over from packaging.
+  const venvPath = os.platform() === 'win32'
+    ? path.join(__dirname, 'venv', 'Scripts', 'python.exe')
+    : path.join(__dirname, 'venv', 'bin', 'python');
+  if (fs.existsSync(venvPath)) return { executable: venvPath, source: 'venv' };
+
+  const bundled = bundledPython();
+  if (bundled) return { executable: bundled, source: 'bundled' };
+
+  return { executable: os.platform() === 'win32' ? 'python' : 'python3', source: 'system' };
+}
+
+// The app writes mlflow.db, models/, data_lake/ and tmp/ to its working directory. The folder
+// of an installed app may be read-only and is replaced by every update, so the installed app
+// works in a per-user folder instead. A source checkout keeps using the checkout.
+function workspaceRoot() {
+  if (!app.isPackaged) return __dirname;
+  const workspace = path.join(app.getPath('userData'), 'workspace');
+  fs.mkdirSync(path.join(workspace, '.streamlit'), { recursive: true });
+  // Streamlit reads its settings from the working directory.
+  fs.copyFileSync(path.join(__dirname, '.streamlit', 'config.toml'), path.join(workspace, '.streamlit', 'config.toml'));
+  return workspace;
+}
+
+// Check up front that the interpreter exists and can import Streamlit; otherwise the window
+// would retry for a minute and then show a generic error with no hint of the cause. Returns
+// null when fine, else a readable reason.
+function checkPython({ executable, source }) {
+  const probe = spawnSync(executable, ['-c', 'import streamlit'], { encoding: 'utf8', timeout: 120000 });
+  if (probe.status === 0) return null;
+  const detail = (probe.error ? probe.error.message : (probe.stderr || '').trim().split('\n').pop());
+  if (source === 'bundled') {
+    return `The Python that came with the app does not work (${detail}). Install the app again.`;
+  }
   if (probe.error || probe.status === null) {
-    return `Python was not found ("${pythonExecutable}"). Install Python 3.13, or set AUTOMLOPS_PYTHON to its path.`;
+    return `Python was not found ("${executable}"). Install Python 3.13, or set AUTOMLOPS_PYTHON to its path.`;
   }
-  if (probe.status !== 0) {
-    const detail = (probe.stderr || '').trim().split('\n').pop();
-    return `Streamlit is not installed for "${pythonExecutable}" (${detail}). Run: pip install -r requirements.txt`;
-  }
-  return null;
+  return `Streamlit is not installed for "${executable}" (${detail}). Run: pip install -r requirements.txt`;
 }
 
 function showErrorPage(reason) {
@@ -84,10 +102,12 @@ function showErrorPage(reason) {
 }
 
 function createPythonProcess() {
-  const pythonExecutable = getPythonPath();
+  const python = getPythonPath();
+  const pythonExecutable = python.executable;
+  console.log(`Python (${python.source}): ${pythonExecutable}`);
   const scriptPath = path.join(__dirname, 'app.py');
 
-  startupError = checkPython(pythonExecutable);
+  startupError = checkPython(python);
   if (startupError) {
     console.error(startupError);
     return;
@@ -102,17 +122,32 @@ function createPythonProcess() {
   console.log(`Starting Python process: ${pythonExecutable} -m streamlit run ${scriptPath}`);
 
   // Set environment variable for Hybrid Rendering detection
-  const env = { ...process.env, IS_ELECTRON_APP: 'true', PYTHONUNBUFFERED: '1' };
+  const env = {
+    ...process.env,
+    IS_ELECTRON_APP: 'true',
+    PYTHONUNBUFFERED: '1',
+    PYTHONUTF8: '1',
+    // The sources stay in the app folder while the process runs in the workspace.
+    PYTHONPATH: [__dirname, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter),
+    // Installed sources may be read-only, and bytecode files would survive an update.
+    ...(app.isPackaged ? { PYTHONDONTWRITEBYTECODE: '1' } : {}),
+  };
 
-  // Use shell: true on Windows to help resolve commands
+  // No shell: an install path with a space (C:\Program Files, a user name) would be split.
   pythonProcess = spawn(pythonExecutable, [
     '-m', 'streamlit', 'run', scriptPath,
     '--server.port', pyPort.toString(),
     '--server.headless', 'true',
+    // config.toml accepts any origin for hosted demos; here another site must not reach the app.
+    '--server.enableCORS', 'true',
     '--server.address', '127.0.0.1'
   ], { 
+    cwd: workspaceRoot(),
     env,
-    shell: os.platform() === 'win32' // Important for command resolution on Windows
+  });
+
+  pythonProcess.on('error', (error) => {
+    startupError = `Python could not be started: ${error.message}`;
   });
 
   pythonProcess.stdout.on('data', (data) => {
@@ -150,6 +185,26 @@ function createWindow() {
     title: "AutoMLOps Studio"
   });
 
+  // Links open in the system browser, and only web links do: a file: or custom scheme handed
+  // to openExternal can start local programs.
+  const openOutside = (url) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+  };
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    openOutside(url);
+    return { action: 'deny' };
+  });
+  // The window only ever shows the local app and its own error page.
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    let target = null;
+    try {
+      target = new URL(url);
+    } catch { /* handled as a foreign address */ }
+    if (target && target.origin === uiUrl) return;
+    event.preventDefault();
+    openOutside(url);
+  });
+
   // Load the Streamlit URL
   // We use a retry mechanism to wait for the server
   const loadUrlWithRetry = (retries = 0) => {
@@ -160,10 +215,10 @@ function createWindow() {
     // Simple fetch check or just loadURL and handle fail
     mainWindow.loadURL(uiUrl).catch((err) => {
       console.log(`Server not ready, retrying... (${retries})`);
-      if (retries < 20) {
+      if (retries < 60) {
         setTimeout(() => loadUrlWithRetry(retries + 1), 1000);
       } else {
-        showErrorPage('The Studio server did not answer within 20 seconds.');
+        showErrorPage('The Studio server did not answer within 60 seconds.');
       }
     });
   };

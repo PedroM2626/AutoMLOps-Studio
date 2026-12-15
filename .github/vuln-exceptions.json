@@ -1,0 +1,52 @@
+{
+  "_comment": [
+    "Advisories the dependency audit tolerates, one row per pinned package version.",
+    "scripts/audit_exceptions.py turns these into --ignore-vuln flags and refuses to run if a lock",
+    "no longer pins the version an entry was written for, so an entry cannot outlive the pin it",
+    "excuses. Two kinds of row: `tolerate_advisories_fixing_only_at` excuses whatever the audit",
+    "reports for that version while every one of those advisories is fixed by the release a",
+    "third-party cap keeps unreachable - it needs --report, and an advisory fixed anywhere else",
+    "stays red because the upgrade would not have helped. `ids` names advisories explicitly, for",
+    "the case with no fix release at all. Never add a row without a reason naming the cap."
+  ],
+  "exceptions": [
+    {
+      "package": "pillow",
+      "version": "12.3.0",
+      "locks": [
+        "requirements.txt"
+      ],
+      "tolerate_advisories_fixing_only_at": "13.0.0",
+      "reason": "autogluon.multimodal 1.6.3 requires pillow<13, and 13.0.0 is the only release fixing the advisories published for 12.3.0. requirements-lite.txt, which has no AutoGluon, already pins 13.0.0.",
+      "revisit": "An AutoGluon release that accepts pillow 13: raise the pin and delete this row."
+    },
+    {
+      "package": "setuptools",
+      "version": "81.0.0",
+      "locks": [
+        "requirements.txt",
+        "requirements-lite.txt"
+      ],
+      "tolerate_advisories_fixing_only_at": [
+        "83.0.0",
+        "84.1.0"
+      ],
+      "reason": "The fixes are in 83.0.0 and 84.1.0, and setuptools 82 removed pkg_resources, which featuretools and autogluon.multimodal import at load time.",
+      "revisit": "The day neither featuretools nor autogluon.multimodal imports pkg_resources."
+    },
+    {
+      "package": "h2o",
+      "version": "3.46.0.12",
+      "locks": [
+        "requirements.txt"
+      ],
+      "ids": [
+        "GHSA-p2vc-m5fv-9w9m",
+        "CVE-2024-7768",
+        "PYSEC-2026-1443"
+      ],
+      "reason": "No fixed release: the advisory lists no fix version. The app binds the H2O cluster to 127.0.0.1 and stops it when the job ends.",
+      "revisit": "h2o publishing a release that closes GHSA-p2vc-m5fv-9w9m."
+    }
+  ]
+}

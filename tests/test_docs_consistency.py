@@ -35,7 +35,8 @@ def test_python_version_is_consistent():
     docker = re.search(r"^FROM python:([\d.]+)", (ROOT / "Dockerfile").read_text(), re.M).group(1)
     ci = re.search(r'python-version: "([\d.]+)"', (ROOT / ".github/workflows/ci.yml").read_text()).group(1)
     devcontainer = re.search(r"python:1-([\d.]+)-", (ROOT / ".devcontainer/devcontainer.json").read_text()).group(1)
-    assert docker == ci == devcontainer
+    runtime = re.search(r"PYTHON_VERSION = '([\d.]+)'", (ROOT / "scripts/prepare_python_runtime.js").read_text(encoding="utf-8")).group(1)
+    assert docker == ci == devcontainer == runtime
     assert f"Python {docker}" in README and f"Python {docker}" in DOCS
 
 
@@ -107,6 +108,31 @@ def test_every_task_type_in_readme_is_in_docs():
     assert len(tasks) >= 20
     for task in tasks:
         assert f"`{task}`" in DOCS or task == "rl_agent", f"{task} missing from docs task table"
+
+
+def test_engine_tables_match_the_catalog():
+    """Both engine tables have one row per engine, with a dash where it trains nothing."""
+    from src.engines.external import catalog
+
+    kinds = (catalog.TABULAR, catalog.TEXT, catalog.MULTIMODAL, catalog.IMAGE, catalog.SEQUENTIAL)
+    for text in (README, DOCS):
+        rows = {row[0]: row[1:] for row in re.findall(
+            r"^\| \*\*([\w ]+)\*\* \| ([^|]+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$", text, re.M)}
+        assert set(rows) == {engine.label for engine in catalog.ENGINES.values()}
+        for engine in catalog.ENGINES.values():
+            cells = rows[engine.label]
+            for kind, cell in zip(kinds, cells):
+                assert (cell.strip() != "—") == any(row[0] == kind for row in engine.rows), (engine.label, kind)
+            assert ("Java" in cells[5]) == engine.needs_java
+
+
+def test_engine_settings_are_documented():
+    source = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "src/engines/external").glob("*.py"))
+    names = set(re.findall(r'environ\.get\("(H2O_[A-Z_]+)"', source))
+    assert names == {"H2O_MAX_MEMORY", "H2O_SERVING_MEMORY"}
+    env_example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    for name in names:
+        assert name in DOCS and name in README and name in env_example
 
 
 def test_vision_status_claims_match_the_engine():

@@ -6,12 +6,18 @@ Each job runs in an isolated subprocess with live log streaming via Queues.
 Supports: submit, pause (Windows-safe), resume, cancel, delete.
 """
 
+import atexit
 import multiprocessing
+import multiprocessing.util  # noqa: F401  (registers its exit hook before ours, see below)
 import os
+import shutil
+import tempfile
+import threading
 import time
 import uuid
 import logging
 import traceback
+import weakref
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any
 from enum import Enum
@@ -64,6 +70,18 @@ class TrainingJob:
     model_summaries: dict = field(default_factory=dict)
     report_data:  dict = field(default_factory=dict)
     target_metric: str = "ACCURACY"
+    # Identifies the held-out rows; jobs that share it can be compared (see holdout_signature)
+    holdout_id:   Optional[str] = None
+    _open_run_id: Optional[str] = field(default=None, repr=False)
+
+    @property
+    def engine(self) -> str:
+        return self.config.get('engine') or 'studio'
+
+    @property
+    def can_pause(self) -> bool:
+        """External engines run one long call into their own library: nothing to pause between."""
+        return self.config.get('type', 'automl') == 'automl'
 
     @property
     def duration_str(self) -> str:
@@ -79,6 +97,66 @@ class TrainingJob:
 
     def is_active(self) -> bool:
         return self.status in (JobStatus.RUNNING, JobStatus.PAUSED)
+
+
+# ──────────────────────────────────────────────
+# Process lifetime
+# ──────────────────────────────────────────────
+def terminate_process_tree(pid: int, timeout: float = 10.0) -> None:
+    """Stop a job and everything it started (H2O's Java cluster, data loader workers).
+
+    The caller still has to join `pid` itself. Waiting for it here would collect its exit
+    status on Linux and macOS, and multiprocessing would then report it alive for ever.
+    """
+    import psutil
+
+    try:
+        root = psutil.Process(pid)
+        # Listed before anything is stopped: once the parent is gone they can't be found.
+        children = root.children(recursive=True)
+    except psutil.NoSuchProcess:
+        return
+    for process in [*children, root]:
+        try:
+            process.kill()
+        except psutil.NoSuchProcess:
+            pass
+    psutil.wait_procs(children, timeout=timeout)
+
+
+def _exit_with_parent() -> None:
+    """Runs in the job: if the app dies without stopping its jobs, the job stops itself.
+
+    Jobs are not daemon processes, because a daemon may not start processes of its own and
+    AutoGluon's text and image training does. Daemons would have been stopped for us.
+    """
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+
+    def watch():
+        parent.join()
+        import psutil
+
+        for child in psutil.Process().children(recursive=True):
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                pass
+        os._exit(1)
+
+    threading.Thread(target=watch, name="exit-with-parent", daemon=True).start()
+
+
+_MANAGERS: "weakref.WeakSet" = weakref.WeakSet()
+
+
+@atexit.register
+def _stop_all_jobs() -> None:
+    # multiprocessing waits for non-daemon children at exit. Exit hooks run last-registered
+    # first, so the jobs are already gone when it starts waiting.
+    for manager in list(_MANAGERS):
+        manager.shutdown()
 
 
 # ──────────────────────────────────────────────
@@ -100,6 +178,7 @@ def _training_worker(config: dict, log_queue, status_queue, pause_event):
             except Exception:
                 pass
 
+    _exit_with_parent()
     root_logger = logging.getLogger()
     q_handler = QueueHandler(log_queue)
     q_handler.setFormatter(logging.Formatter('%(asctime)s | %(levelname)-8s | %(message)s', datefmt='%H:%M:%S'))
@@ -127,7 +206,15 @@ def _training_worker(config: dict, log_queue, status_queue, pause_event):
 
         job_type = config.get('type', 'automl')
 
-        if job_type == 'rl':
+        if job_type == 'external':
+            from src.engines.external.runner import run_external_job
+            try:
+                run_external_job(config, lambda message: log_queue.put(("log", message)), status_queue)
+            finally:
+                # Also when the job is refused before it starts to work.
+                shutil.rmtree(config.get('work_dir') or '', ignore_errors=True)
+
+        elif job_type == 'rl':
             log_queue.put(("log", f"[JOB] Starting RL training for {config.get('env_id')} with {config.get('algorithm')}"))
             
             from src.engines.reinforcement_learning import RLTrainer
@@ -244,6 +331,9 @@ def _training_worker(config: dict, log_queue, status_queue, pause_event):
                 data_type = 'sequential'
 
             log_queue.put(("log", f"[JOB] Starting preprocessing for experiment: {experiment_name}"))
+
+            from src.engines.metrics import holdout_signature
+            holdout_id = holdout_signature(test_df, target)
 
             # Data Processing
             processor = AutoMLDataProcessor(
@@ -429,6 +519,19 @@ def _training_worker(config: dict, log_queue, status_queue, pause_event):
                     eval_metrics, _ = trainer.evaluate(X_test_proc, y_test_proc)
                 except Exception as e:
                     log_queue.put(("log", f"[JOB] Evaluation failed: {e}"))
+            if run_id and eval_metrics:
+                # Same names the external engines log, so runs can also be compared in MLflow.
+                try:
+                    import math
+                    from mlflow.tracking import MlflowClient
+                    client = MlflowClient()
+                    for m_name, m_value in eval_metrics.items():
+                        if isinstance(m_value, (int, float)) and math.isfinite(m_value):
+                            client.log_metric(run_id, f"holdout_{m_name}", float(m_value))
+                    if holdout_id:
+                        client.set_tag(run_id, "holdout_id", holdout_id)
+                except Exception as e:
+                    log_queue.put(("log", f"[JOB] Holdout metrics were not logged: {e}"))
 
             log_queue.put(("log", f"[JOB] Training complete! Best: {best_params.get('model_name','?')} Score: {best_score:.4f}" if best_score else "[JOB] Training complete!"))
 
@@ -459,6 +562,7 @@ def _training_worker(config: dict, log_queue, status_queue, pause_event):
                 "model_summaries": safe_summaries,
                 "eval_metrics": eval_metrics,
                 "consumption_code": consumption_code,
+                "holdout_id": holdout_id,
             })
 
     except Exception as e:
@@ -479,6 +583,16 @@ class TrainingJobManager:
     def __init__(self):
         self.jobs: Dict[str, TrainingJob] = {}
         self._last_poll = 0.0
+        _MANAGERS.add(self)
+
+    def shutdown(self) -> None:
+        """Stop every job that is still running. Called when the app exits."""
+        for job_id, job in list(self.jobs.items()):
+            if job.is_active():
+                try:
+                    self.cancel_job(job_id)
+                except Exception as e:
+                    logger.warning(f"Could not stop job {job_id}: {e}")
 
     # ── Submit ───────────────────────────────
     def submit_job(self, config: dict, name: Optional[str] = None) -> str:
@@ -490,6 +604,10 @@ class TrainingJobManager:
         # Ensure n_jobs is in config for the worker
         if 'n_jobs' not in config:
             config['n_jobs'] = -1
+
+        if config.get('type') == 'external':
+            # Created here, not in the job, so a cancelled job can be cleaned up after.
+            config = {**config, 'work_dir': tempfile.mkdtemp(prefix="automlops_engine_")}
 
         ctx = multiprocessing.get_context("spawn")
         log_queue    = ctx.Queue()
@@ -520,7 +638,7 @@ class TrainingJobManager:
         process = ctx.Process(
             target=target_fn,
             args=(config, log_queue, status_queue, pause_event),
-            daemon=True,
+            daemon=False,
         )
         process.start()
         job._process = process
@@ -532,7 +650,7 @@ class TrainingJobManager:
     # ── Pause / Resume ───────────────────────
     def pause_job(self, job_id: str):
         job = self.jobs.get(job_id)
-        if job and job.status == JobStatus.RUNNING:
+        if job and job.status == JobStatus.RUNNING and job.can_pause:
             job._pause_event.set()
             job.status = JobStatus.PAUSED
             logger.info(f"Job {job_id} paused.")
@@ -549,11 +667,28 @@ class TrainingJobManager:
         job = self.jobs.get(job_id)
         if job and job.is_active():
             if job._process and job._process.is_alive():
-                job._process.terminate()
+                self._drain(job)
+                terminate_process_tree(job._process.pid)
                 job._process.join(timeout=5)
+            if not job.is_active():
+                return  # it finished on its own while we were stopping it
             job.status = JobStatus.CANCELLED
             job.end_time = time.time()
+            self._clean_up_after_cancel(job)
             logger.info(f"Job {job_id} cancelled.")
+
+    @staticmethod
+    def _clean_up_after_cancel(job: TrainingJob):
+        """The killed job could not close its MLflow run or remove its working folder."""
+        if job._open_run_id:
+            try:
+                from mlflow.tracking import MlflowClient
+                client = MlflowClient(tracking_uri=job.config.get('mlflow_tracking_uri') or None)
+                client.set_terminated(job._open_run_id, status="KILLED")
+            except Exception as e:
+                logger.warning(f"Could not close MLflow run {job._open_run_id}: {e}")
+        if job.config.get('work_dir'):
+            shutil.rmtree(job.config['work_dir'], ignore_errors=True)
 
     # ── Delete ───────────────────────────────
     def delete_job(self, job_id: str, delete_mlflow_run: bool = False):
@@ -589,51 +724,7 @@ class TrainingJobManager:
             if not job.is_active() and job._process is None:
                 continue
 
-            # Drain log queue
-            if job._log_queue:
-                while True:
-                    try:
-                        kind, msg = job._log_queue.get_nowait()
-                        if kind == "log":
-                            job.logs.append(msg)
-                            if len(job.logs) > 500:  # cap
-                                job.logs = job.logs[-500:]
-                    except Exception:
-                        break
-
-            # Drain status queue
-            if job._status_queue:
-                while True:
-                    try:
-                        update = job._status_queue.get_nowait()
-                        utype = update.get("type")
-
-                        if utype == "trial":
-                            job.trials_data.append(update["trial"])
-                            job.best_score = max(job.best_score or -1e9, update.get("score", -1e9))
-
-                        elif utype == "report":
-                            model_name = update["model_name"]
-                            job.report_data[model_name] = update["report"]
-
-                        elif utype == "done":
-                            job.status = JobStatus.COMPLETED
-                            job.end_time = time.time()
-                            job.best_score = update.get("best_score") or job.best_score
-                            job.mlflow_run_id = update.get("mlflow_run_id")
-                            job.mlflow_experiment = update.get("mlflow_experiment")
-                            job.model_summaries = update.get("model_summaries", {})
-                            job.config['eval_metrics'] = update.get("eval_metrics")
-                            job.config['best_params'] = update.get("best_params", {})
-                            job.config['consumption_code'] = update.get("consumption_code")
-
-                        elif utype == "error":
-                            job.status = JobStatus.FAILED
-                            job.end_time = time.time()
-                            job.error_msg = update.get("error")
-
-                    except Exception:
-                        break
+            self._drain(job)
 
             # Only after the queues are drained: a child that finished normally exits a
             # moment before its last "done" message is read, and declaring it dead here
@@ -642,6 +733,60 @@ class TrainingJobManager:
                 job.status = JobStatus.FAILED
                 job.end_time = time.time()
                 job.error_msg = job.error_msg or "Training process exited before reporting a result."
+
+    @staticmethod
+    def _drain(job: TrainingJob):
+        """Read everything the job has sent so far."""
+        # Drain log queue
+        if job._log_queue:
+            while True:
+                try:
+                    kind, msg = job._log_queue.get_nowait()
+                    if kind == "log":
+                        job.logs.append(msg)
+                        if len(job.logs) > 500:  # cap
+                            job.logs = job.logs[-500:]
+                except Exception:
+                    break
+
+        # Drain status queue
+        if job._status_queue:
+            while True:
+                try:
+                    update = job._status_queue.get_nowait()
+                    utype = update.get("type")
+
+                    if utype == "trial":
+                        job.trials_data.append(update["trial"])
+                        job.best_score = max(job.best_score or -1e9, update.get("score", -1e9))
+
+                    elif utype == "run":
+                        job._open_run_id = update["mlflow_run_id"]
+
+                    elif utype == "report":
+                        model_name = update["model_name"]
+                        job.report_data[model_name] = update["report"]
+
+                    elif utype == "done":
+                        job.status = JobStatus.COMPLETED
+                        job.end_time = time.time()
+                        if update.get("best_score") is not None:
+                            job.best_score = update["best_score"]
+                        job.holdout_id = update.get("holdout_id")
+                        job.mlflow_run_id = update.get("mlflow_run_id")
+                        job.mlflow_experiment = update.get("mlflow_experiment")
+                        job.model_summaries = update.get("model_summaries", {})
+                        job.config['eval_metrics'] = update.get("eval_metrics")
+                        job.config['best_params'] = update.get("best_params", {})
+                        job.config['consumption_code'] = update.get("consumption_code")
+
+                    elif utype == "error":
+                        job.status = JobStatus.FAILED
+                        job.end_time = time.time()
+                        job.error_msg = update.get("error")
+
+                except Exception:
+                    break
 
     # ── Helpers ──────────────────────────────
     def get_job(self, job_id: str) -> Optional[TrainingJob]:

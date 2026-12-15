@@ -80,6 +80,18 @@ jobs:
           node-version: "22"
           cache: 'npm'
 
+      - name: Set up Python (build tool for the bundled runtime)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        run: python -m pip install uv
+
+      - name: Install OpenMP (xgboost needs it on macOS)
+        if: matrix.os == 'macos-latest'
+        run: brew install libomp
+
       - name: Install Node dependencies
         shell: bash
         run: |
@@ -122,6 +134,13 @@ jobs:
       - name: Build Linux installer
         if: matrix.os == 'ubuntu-latest'
         run: npm run dist -- --linux
+
+      - name: Check the installer size
+        shell: bash
+        run: |
+          # GitHub refuses release assets of 2 GiB or more; fail here, not while publishing.
+          find dist -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' \) -size +2047M | tee too-big.txt
+          test ! -s too-big.txt || { echo "::error::installer over the 2 GiB limit"; exit 1; }
 
       - name: Upload installers
         uses: actions/upload-artifact@v4
@@ -190,9 +209,9 @@ jobs:
               echo "| $(basename "$f") | Linux |"
             done
             echo ""
-            echo "The installers bundle the Electron shell and app source only. They launch"
-            echo "\`python -m streamlit run app.py\`, so Python with \`requirements.txt\` installed"
-            echo "must already be available (a \`venv/\` next to the app, or system Python)."
+            echo "The installers bring their own Python with the packages of \`requirements-lite.txt\`:"
+            echo "the Studio engine and FLAML. To use AutoGluon, H2O or Lale in the desktop app, set"
+            echo "\`AUTOMLOPS_PYTHON\` to a Python 3.13 with \`requirements.txt\` installed."
             echo ""
             echo "### Commits"
             echo ""

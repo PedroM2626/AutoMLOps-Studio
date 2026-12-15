@@ -2,7 +2,7 @@
 
 ### Comprehensive Automated Machine Learning & MLOps Platform
 
-[![Version](https://img.shields.io/badge/Version-5.12.0-blue)](https://github.com/PedroM2626/AutoMLOps-Studio)
+[![Version](https://img.shields.io/badge/Version-6.0.0-blue)](https://github.com/PedroM2626/AutoMLOps-Studio)
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?style=flat&logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit%20Cloud-FF4B4B?style=flat&logo=streamlit&logoColor=white)](https://automlops-studio.streamlit.app/)
@@ -39,7 +39,7 @@ One of the most confusing concepts for beginners is why data needs to be split m
 - **Test Split (Global Holdout)**: The "final exam". This data is isolated entirely at the beginning of the pipeline. The model only sees it **once**, at the very end, providing an unbiased, real-world performance metric free of Data Leakage.
 
 ### 2. Preventing Data Leakage
-The platform strictly handles preprocessing (like scaling, imputation, or SMOTE) inside Scikit-Learn pipelines. This ensures that transformations are fitted *only* on training data and applied safely to validation/test sets, preventing future information from leaking into the training phase.
+Scaling, imputation, encoding and vectorization are fitted *only* on the training split and then applied to the test split, so the final score contains no information from the test rows. One simplification to know about: the cross-validation folds used during tuning share that preprocessing, which is another reason to trust the test score and not the validation score. (`strict_cv` in the job configuration refits it in every fold. The interface does not expose it.)
 
 ### 3. Model Telemetry & Data Drift
 Models degrade over time. By serving the model via the FastAPI endpoint, all incoming predictions and inputs are logged to a SQLite telemetry store. The system uses these logs to simulate and detect **Data Drift**, showing students what happens when real-world distributions shift away from the original training data.
@@ -56,12 +56,15 @@ The interface is a single Streamlit application (`app.py` routes to one module p
 - **Tabular Data**: An Optuna-driven AutoML engine covering Classification, Regression (including NLP regression via fine-tuned Transformers, **Multi-Output / Multivariate Regression**, and **Quantile Regression with a calibrated prediction interval**), Forecasting (including LSTM/TCN deep models), **Forecast Classification**, Survival Analysis, Uplift Modeling, Clustering, **Time-Series Clustering**, Anomaly Detection (**11 detectors**), **Density Estimation**, Ranking, Multi-Label & Multi-Task, Association Rules, and Dimensionality Reduction — with presets, early stopping, and time budgets.
   > Survival Analysis expects **two target columns** (duration, event flag) and Uplift Modeling expects **two** as well (treatment, outcome); both are selected in the wizard as a multi-column target. Dimensionality Reduction is fitted against a label so that PCA, TruncatedSVD, LDA, NCA and PLS all stay trainable.
 - **Customizable Preprocessing**: Choose the numeric scaler (Automatic/Standard, None, MinMax, Robust, MaxAbs, Quantile, Power/Yeo-Johnson), the imputation strategy (median, mean, most frequent, constant), the categorical encoding mode (automatic, One-Hot only, Ordinal only) with a configurable cardinality threshold, and optional Winsorization (quantile clipping) of outliers. Scaling can also be **overridden per model** in the Model Selection step. For text columns, the **NLP Text Preprocessing** panel lets you choose the vectorizer — **TF-IDF, Bag-of-Words (counts), Binary Bag-of-Words, Feature Hashing, Contextual Embeddings (Sentence-Transformers) or raw-text passthrough** — plus cleaning mode (standard / god mode / none), n-gram range, vocabulary size, stop-word removal with language selection, and sublinear TF scaling.
+- **External AutoML engines**: AutoGluon, FLAML, H2O AutoML and Lale train from the same wizard, as background jobs, with their models in the same MLflow registry. See [below](#-automl-engines).
+- **Multimodal data**: text, image and tabular columns in one dataset (with AutoGluon).
 - **Computer Vision**: Train models for Image Classification, Image Multi-Label, Semantic Segmentation (DeepLabV3), Image Anomaly Detection, **Object Detection** (Faster R-CNN) and **Pose Estimation** (Keypoint R-CNN). The classification tasks have selectable backbones (ResNet, MobileNetV2, EfficientNet, DenseNet, VGG). Detection and pose train from a COCO JSON (images + annotations; keypoints for pose) and report precision, recall and F1 at IoU 0.5 (plus PCK for pose).
 - **Reinforcement Learning**: A complete module for training agents with **PPO, DQN, A2C, SAC, and TD3** (stable-baselines3) on 8 Gymnasium environments — CartPole, MountainCar, MountainCarContinuous, Pendulum and Acrobot, plus LunarLander-v3 and BipedalWalker (normal and Hardcore) when the optional Box2D engine is installed — **offline RL via d3rlpy**, custom Gymnasium environment upload, training wrappers, Optuna hyperparameter tuning, and live reward visualization.
 
 ### 3. 🧪 Experiments & MLOps Integration
 - **MLflow Tracking**: Every experiment run is automatically tracked — configurations, hyperparameters, metrics, and model artifacts (including `rl_config.json`/`rl_config.yaml` for RL runs). Optional remote tracking via DagsHub.
-- **Job Manager**: Background training jobs run in separate subprocesses with pause/resume/cancel control, so heavy training never locks the UI.
+- **Job Manager**: Background training jobs run in separate subprocesses with pause/resume/cancel control, so heavy training never locks the UI. Jobs of external engines can be cancelled, not paused.
+- **Fair comparison**: finished jobs that were scored on the same holdout rows are shown side by side, whichever engine trained them.
 - **Data Lake**: A versioned, filesystem-backed catalog for datasets and RL agent trajectories (states, actions, rewards, terminal signals).
 - **SHAP Explainability**: Model explanations generated via SHAP for trained pipelines.
 - **Whitebox Notebook Generation**: The winning AutoML pipeline is automatically exported as a reproducible Jupyter notebook (logged to MLflow as an artifact).
@@ -73,6 +76,26 @@ The interface is a single Streamlit application (`app.py` routes to one module p
 - **Drift Monitoring**: Statistical drift detection (KS test for numeric features, chi-squared for categorical) in the Data and Monitoring pages, plus a **scheduled drift check** (`python -m src.core.drift_monitor`) that appends alerts to a JSONL file and can POST them to a webhook.
 - **What-If Simulator**: Interactively test models against hypothetical inputs.
 - **Deployment Options**: Push models to the Hugging Face Hub, or export a standalone API bundle (FastAPI app + requirements + Dockerfile) as a zip.
+
+---
+
+## 🧩 AutoML Engines
+
+The wizard's *model source* is either the Studio's own Optuna engine, which covers every task listed in the next section, or one of four external engines (*External AutoML engine*):
+
+| Engine | Tabular | Text | Text + image + table | Images | Forecast | Needs |
+|---|---|---|---|---|---|---|
+| **AutoGluon** | classification, regression, multi-label, multi-task, multi-output regression | classification, regression | classification, regression | classification, multi-label | — | — |
+| **FLAML** | the same five, plus ranking | — | — | — | yes | — |
+| **H2O AutoML** | classification, regression | — | — | — | — | a Java runtime |
+| **Lale** | classification, regression | — | — | — | — | — |
+
+- The app offers only the engines that are installed and says why another one is missing.
+- External engines receive the raw columns and do their own preprocessing, so the wizard skips the Studio's preprocessing, model and tuning steps for them.
+- Every engine is scored by the same code on the same holdout rows, which the engine never sees during training.
+- AutoGluon downloads a pretrained model from the Hugging Face Hub the first time it trains on text or images.
+
+Limits and engine-specific settings are in [docs §6.1](docs/DOCUMENTATION.md#61-external-automl-engines).
 
 ---
 
@@ -135,7 +158,15 @@ Every model trained in **AutoMLOps Studio** undergoes an anatomical profile anal
 
 ## 🆕 What's New (Recent)
 
-Release notes live in [`CHANGELOG.md`](CHANGELOG.md). Highlights of **5.12.0**:
+Release notes live in [`CHANGELOG.md`](CHANGELOG.md). Highlights of **6.0.0**, which merges the former Multi-AutoML-Interface project into this one:
+
+- **AutoGluon, FLAML, H2O AutoML and Lale** in the wizard, with a comparison of jobs on the same holdout.
+- **Multimodal** datasets, image jobs with AutoGluon, and an occlusion map that shows which regions of an image a prediction depends on.
+- **Desktop installers that bring their own Python.**
+- **Dependency audit** in CI and scheduled pull requests for security fixes.
+- **Corrected metrics**: binary ROC AUC and log loss on the holdout were wrong before this version. See the changelog.
+
+Highlights of **5.12.0**:
 
 - **Object Detection and Pose Estimation** train from COCO archives and are offered in the Vision Studio.
 - **Hardened serving API**: rate limit, request caps, Prometheus metrics, model listing/reload, telemetry retention.
@@ -178,7 +209,8 @@ AutoMLOps-Studio/
 │   ├── core/               # Data processor, orchestrator, data lake, drift, drift monitor,
 │   │                       #   API-bundle exporter, whitebox notebook generator
 │   ├── engines/            # Classical AutoML (+ estimators, metrics, model_info), computer
-│   │                       #   vision, reinforcement learning, stability, PyTorch forecasters
+│   │   │                   #   vision, reinforcement learning, stability, PyTorch forecasters
+│   │   └── external/       # AutoGluon, FLAML, H2O and Lale: catalog, job runner, MLflow model
 │   ├── tracking/           # Job Manager (subprocess workers), MLflow tracking, telemetry
 │   ├── deploy/             # Hugging Face Hub deployment helpers
 │   └── utils/              # SHAP explainers, 5-Pillars profiles, model cards
@@ -186,9 +218,11 @@ AutoMLOps-Studio/
 ├── docs/DOCUMENTATION.md   # Full technical reference
 ├── CHANGELOG.md            # Release notes
 ├── pyproject.toml          # Dependency extras, pytest / coverage / ruff configuration
-├── requirements.txt        # Frozen, tested dependency lock
+├── requirements.txt        # Frozen dependency lock with every engine
+├── requirements-lite.txt   # Frozen lock without AutoGluon, H2O and Lale
+├── scripts/                # Lock updates, audit exceptions, Python runtime of the desktop app
 ├── assets/icon.png         # Desktop app icon
-├── .github/workflows/      # ci.yml, build-electron.yml, release.yml
+├── .github/workflows/      # ci.yml, build-electron.yml, release.yml, security-bump.yml
 ├── .devcontainer/          # Python 3.13 dev container (Codespaces friendly)
 ├── .streamlit/config.toml  # Streamlit server config (headless, port 8501)
 ├── Dockerfile              # Python 3.13-slim image serving the app on port 7860
@@ -209,7 +243,19 @@ python -m venv venv
 venv\Scripts\activate          # Windows (use `source venv/bin/activate` on Linux/macOS)
 pip install -r requirements.txt
 ```
-`requirements.txt` is the frozen, tested lock. For a lighter install, `pyproject.toml` defines extras on top of the core: `pip install -e ".[vision]"`, `".[nlp]"`, `".[rl]"`, `".[box2d]"` (LunarLander / BipedalWalker; needs a C++ toolchain and SWIG where no wheel exists) and `".[dev]"`.
+Two frozen locks are provided:
+
+| File | Contents |
+|---|---|
+| `requirements.txt` | Everything, including AutoGluon, FLAML, H2O and Lale, plus the test tools |
+| `requirements-lite.txt` | The same app without AutoGluon, H2O, Lale and the test tools. FLAML is included |
+
+For a custom install, `pyproject.toml` defines extras on top of the core: `pip install -e ".[vision]"`, `".[nlp]"`, `".[rl]"`, `".[box2d]"` (LunarLander / BipedalWalker; needs a C++ toolchain and SWIG where no wheel exists), `".[flaml]"`, `".[autogluon]"`, `".[h2o]"`, `".[lale]"`, `".[engines]"` (all four) and `".[dev]"`.
+
+Platform notes:
+- **H2O AutoML** needs a Java runtime, found on `PATH` or through `JAVA_HOME`. The other engines do not.
+- **macOS** needs an Apple Silicon Mac with version 14 or newer, and `brew install libomp`. Intel Macs are not supported: several pinned packages no longer publish builds for them.
+- **Windows** gets the CPU build of PyTorch from these locks.
 
 2. **Create your environment file** (mandatory for the serving API):
 ```bash
@@ -228,6 +274,8 @@ Then edit `.env`. Variables actually used by the code:
 | `API_RATE_LIMIT_PER_MINUTE` | No | `/predict` calls per caller address per minute (default 120; beyond that `429` with `Retry-After`). |
 | `TELEMETRY_RETENTION_DAYS` | No | Telemetry rows older than this are purged when the API starts (default 90). |
 | `DRIFT_ALERT_WEBHOOK` | No | URL that `python -m src.core.drift_monitor` POSTs drift alerts to. |
+| `H2O_MAX_MEMORY` | No | Memory of the Java cluster an H2O training job starts (default `2G`). |
+| `H2O_SERVING_MEMORY` | No | Memory of the Java cluster that serves an H2O model (default `1G`). |
 
 > Note: `LOG_LEVEL`, `MODEL_REGISTRY_PATH`, and `DATA_LAKE_PATH` are not read by the code (the paths are `models/` and `./data_lake`); see [docs/DOCUMENTATION.md §3.3](docs/DOCUMENTATION.md#33-environment-configuration-env).
 
@@ -269,10 +317,12 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db --default-artifact-root mlruns
 ```bash
 docker compose up --build
 ```
-Spins up three services, each with a health check. They read `.env` when it exists, and the `api` service needs `API_SECRET_KEY` from it to start:
+Spins up three services; the dashboard and the API have a health check. They read `.env` when it exists, and the `api` service needs `API_SECRET_KEY` from it to start:
 - **Dashboard (Streamlit)**: `http://localhost:8501`
 - **Serving API (FastAPI)**: `http://localhost:8000`
 - **MLflow UI**: `http://localhost:5000`
+
+The image has every engine and the Java runtime H2O needs. It takes about 13 GB of disk. For a smaller image, build it with the light lock: `docker build --build-arg REQUIREMENTS=requirements-lite.txt .`
 
 ### 🤗 Hugging Face Spaces
 The project `Dockerfile` follows the HF Spaces convention: the container serves the Streamlit app on port **7860**, which is how the [live Space](https://huggingface.co/spaces/PedroM2626/AutoMLOps-Studio) is deployed. Pushing this repo to a Space (Docker SDK) is all that is required.
@@ -282,9 +332,9 @@ An Electron wrapper bundles the app as a native desktop application:
 ```bash
 npm install
 npm start        # runs the app inside Electron
-npm run dist     # builds installers via electron-builder (NSIS / AppImage / DMG)
+npm run dist     # builds the bundled Python and then the installers (NSIS / AppImage / DMG)
 ```
-Installers for Windows, Linux, and macOS are produced automatically by CI (see below). They bundle the Electron shell and the app source, **not Python**. The app uses the interpreter in `AUTOMLOPS_PYTHON` if set, else `venv/` next to the app, else the system `python` / `python3`, and shows an explanatory error page if Streamlit cannot be imported. Installers are unsigned unless the signing secrets described in [docs §4.6](docs/DOCUMENTATION.md#46-electron-desktop-app) are configured.
+Installers for Windows, Linux, and macOS are produced automatically by CI (see below). They **bring their own Python 3.13** with the packages of `requirements-lite.txt`, so nothing else has to be installed. AutoGluon, H2O and Lale are not in the installers: to use them in the desktop app, set `AUTOMLOPS_PYTHON` to a Python 3.13 that has `requirements.txt` installed. `npm run dist` needs `uv` (`pip install uv`). The installed app keeps its data in a per-user folder (see [docs §4.6](docs/DOCUMENTATION.md#46-electron-desktop-app)). Installers are unsigned unless signing secrets are configured.
 
 ---
 
@@ -292,7 +342,8 @@ Installers for Windows, Linux, and macOS are produced automatically by CI (see b
 
 The project ships with a pytest suite covering the engines, tracking, data lake, API, drift logic and the documentation itself (`tests/test_docs_consistency.py` fails when the versions, endpoints, environments, test files or modules named in the docs stop matching the code):
 ```bash
-pytest                                  # whole suite
+pytest                                  # unit and interface tests
+pytest -m engine                        # trains every external engine for real (slow; H2O needs Java)
 pytest --cov --cov-report=term-missing  # with coverage
 ruff check .                            # correctness lint (same as CI)
 ```
@@ -301,10 +352,11 @@ ruff check .                            # correctness lint (same as CI)
 
 ## 🔁 CI/CD
 
-Three GitHub Actions workflows keep the project healthy:
-- **CI** (`ci.yml`): on every push/PR — a `lint` job (`ruff check .`), a `test` job (Python 3.13, `pytest` with coverage uploaded as an artifact, Hugging Face model cache) and a `compose` job that validates `docker-compose.yml`.
-- **Build Desktop App** (`build-electron.yml`): on pushes to `main`/`master` (and manually) — builds Electron installers on Windows, macOS, and Ubuntu (Node.js 22) and uploads them as artifacts.
-- **Release** (`release.yml`): on a `v*` tag push (and manually) — builds the same three installers and publishes them as a GitHub Release with notes taken from `git log`. The installers bundle the Electron shell and app source only; they launch `python -m streamlit run app.py`, so Python with `requirements.txt` installed must already be available.
+Four GitHub Actions workflows keep the project healthy:
+- **CI** (`ci.yml`): on every push/PR — a `lint` job (`ruff check .`), a `test` job (Python 3.13, `pytest` with coverage uploaded as an artifact, Hugging Face model cache), an `audit` job (`pip-audit` on both locks and `npm audit`) and a `compose` job that validates `docker-compose.yml`. On pull requests and pushes to the main branch, an `engines` job also trains and serves a model with every external engine.
+- **Build Desktop App** (`build-electron.yml`): on pushes to `main`/`master` (and manually) — builds Electron installers on Windows, macOS, and Ubuntu (Node.js 22), checks that the packaged Python can import the app, and uploads them as artifacts.
+- **Release** (`release.yml`): on a `v*` tag push (and manually) — builds the same three installers and publishes them as a GitHub Release with notes taken from `git log`.
+- **Security bump** (`security-bump.yml`): twice a week (and manually) — moves the pins `pip-audit` can fix and opens a pull request. It never merges.
 
 ---
 

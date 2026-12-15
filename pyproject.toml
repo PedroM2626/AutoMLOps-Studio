@@ -1,15 +1,16 @@
 [project]
 name = "automlops-studio"
-version = "5.12.0"
+version = "6.0.0"
 description = "End-to-end AutoML and MLOps platform: training, tracking, serving, drift monitoring"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Pedro Morato Lahoz" }]
-requires-python = ">=3.13"
+requires-python = ">=3.13,<3.14"
 
-# Direct dependencies only, as compatible ranges. `requirements.txt` is the frozen,
-# fully-tested lock (what CI, Docker and the desktop app install); this list is for people
-# who want a lighter or custom install:  pip install -e ".[vision]"
+# Direct dependencies only, as compatible ranges, for a custom install: pip install -e ".[vision]"
+# The frozen locks are compiled from this file with scripts/update_locks.py: requirements.txt
+# (CI, Docker) has everything, requirements-lite.txt (desktop app) leaves out AutoGluon, H2O
+# and Lale.
 dependencies = [
     "numpy>=2.3,<3",
     "pandas>=2.3,<3",
@@ -17,19 +18,22 @@ dependencies = [
     "scipy>=1.16,<2",
     "joblib>=1.5,<2",
     "statsmodels>=0.14,<1",
-    "optuna>=4.7,<5",
+    "optuna>=4.7,<6",
     "xgboost>=3.1,<4",
     "lightgbm>=4.6,<5",
     "catboost>=1.2,<2",
     "imbalanced-learn>=0.14,<1",
     "category_encoders>=2.9,<3",
     "featuretools>=1.31,<2",
+    # featuretools and autogluon.multimodal import pkg_resources, which setuptools 82 removed
+    "setuptools<82",
     "shap>=0.50,<1",
     "skl2onnx>=1.19,<2",
     "onnx>=1.22,<2",
+    "onnxruntime>=1.23,<2",
     "mlflow>=3.16,<4",
     "streamlit>=1.54,<2",
-    "plotly>=6.3,<7",
+    "plotly>=6.3,<8",
     "matplotlib>=3.10,<4",
     "seaborn>=0.13,<1",
     "fastapi>=0.121,<1",
@@ -37,7 +41,7 @@ dependencies = [
     "pydantic>=2.12,<3",
     "prometheus-client>=0.25,<1",
     "python-dotenv>=1.2,<2",
-    "huggingface-hub>=0.36,<1",
+    "huggingface-hub>=1.5,<2",
     "nbformat>=5.10,<6",
     "requests>=2.34,<3",
     "PyYAML>=6.0,<7",
@@ -46,14 +50,22 @@ dependencies = [
 
 [project.optional-dependencies]
 # Computer Vision engine (src/engines/vision.py) and PyTorch LSTM/TCN forecasters
-vision = ["torch>=2.9,<3", "torchvision>=0.24,<1", "pillow>=12,<13"]
+vision = ["torch>=2.9,<3", "torchvision>=0.24,<1", "pillow>=12,<14"]
 # Transformer fine-tuning and Sentence-Transformer text embeddings
-nlp = ["torch>=2.9,<3", "transformers>=4.57.1,<5", "sentence-transformers>=5.1,<6"]
+nlp = ["torch>=2.9,<3", "transformers>=5.3,<5.15", "sentence-transformers>=5.1,<7"]
 # Reinforcement learning. box2d enables LunarLander and BipedalWalker; it needs a C++
 # toolchain and SWIG on platforms without a prebuilt wheel.
 rl = ["gymnasium>=1.2,<2", "stable_baselines3>=2.7,<3", "d3rlpy>=2.3,<3", "pygame>=2.6,<3", "torch>=2.9,<3"]
 box2d = ["box2d>=2.3.10,<3"]
-dev = ["pytest>=8.3,<9", "pytest-mock>=3.14,<4", "pytest-cov>=6,<8", "httpx>=0.28,<1", "ruff>=0.8"]
+# External AutoML engines (src/engines/external). The app only offers the engines that are
+# installed, so any subset works. h2o also needs a Java runtime, and stays on the last
+# release that trains without a licence (3.48 asks for one).
+flaml = ["flaml==2.8.0"]
+autogluon = ["autogluon.tabular==1.6.3", "autogluon.multimodal==1.6.3"]
+h2o = ["h2o==3.46.0.12"]
+lale = ["lale==0.9.6"]
+engines = ["automlops-studio[flaml,autogluon,h2o,lale]"]
+dev = ["pytest>=8.3,<10", "pytest-mock>=3.14,<4", "pytest-cov>=6,<8", "httpx>=0.28,<1", "ruff>=0.8"]
 
 [build-system]
 requires = ["setuptools>=69"]
@@ -67,7 +79,8 @@ include = ["src*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not engine'"
+markers = ["engine: trains a real external engine (minutes); run with: pytest -m engine"]
 filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning", "ignore::UserWarning"]
 
 [tool.coverage.run]
