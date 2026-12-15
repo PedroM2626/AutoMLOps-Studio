@@ -1217,6 +1217,13 @@ limit or metrics, so put it behind your own gateway if it is exposed.
   single IoU of 0.5 (and PCK), not COCO mAP.
 - **Desktop installers** carry the Studio's engine and FLAML only, and are unsigned unless
   signing secrets are configured (see 4.6).
+- **Registered models of the Studio's own engine hold the estimator only.** They expect the
+  features already preprocessed, so the What-If page, the inference playground and the exported
+  API need the transformed columns, not the original ones. Models of external engines take the
+  original columns.
+- **Cross-origin access:** `.streamlit/config.toml` sets `enableCORS = false`, so Streamlit accepts
+  connections from pages of other sites. The desktop app turns the check back on. Do the same
+  (`--server.enableCORS true`) when you run the app on a machine where you also browse the web.
 - **External engines** have their own limits, listed in [6.1](#61-external-automl-engines).
 - **Known advisories without a fix here:** `.github/vuln-exceptions.json` lists them. In 6.0.0 they
   are Pillow 12.3.0 (AutoGluon does not accept 13) and H2O 3.46.0.12 (no fixed release) in

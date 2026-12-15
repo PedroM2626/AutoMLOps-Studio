@@ -83,7 +83,8 @@ def build_config(engine, data_type, task, tmp_path):
         frame = pd.DataFrame({"review": [
             f"The film number {i} was {RNG.choice(good if label[i] else bad)} from the first scene to the last"
             for i in range(rows)]})
-        config.update(selected_nlp_cols=["review"], time_budget=60)
+        # Fine-tuning a language model: 60 seconds were too few on a busy CPU.
+        config.update(selected_nlp_cols=["review"], time_budget=240)
         if data_type == catalog.MULTIMODAL:
             paths = _images(tmp_path / "images")
             reds, blues = [p for p, n in paths if n == "red"], [p for p, n in paths if n == "blue"]

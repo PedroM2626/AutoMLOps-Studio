@@ -138,6 +138,8 @@ function createPythonProcess() {
     '-m', 'streamlit', 'run', scriptPath,
     '--server.port', pyPort.toString(),
     '--server.headless', 'true',
+    // config.toml accepts any origin for hosted demos; here another site must not reach the app.
+    '--server.enableCORS', 'true',
     '--server.address', '127.0.0.1'
   ], { 
     cwd: workspaceRoot(),
