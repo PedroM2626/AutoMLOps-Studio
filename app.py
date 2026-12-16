@@ -70,7 +70,8 @@ def main():
     SECTIONS.get(current_main_section, overview.render)()
 
 
-# A training job is a new process, and starting one imports this file again as "__mp_main__".
+# Streamlit runs this file as "__main__". A training job is a new process that imports it again
+# as "__mp_main__", and demo/streamlit_app.py imports main() from it.
 # The job must not load and draw the whole interface before it begins to train.
-if __name__ != "__mp_main__":
+if __name__ == "__main__":
     main()

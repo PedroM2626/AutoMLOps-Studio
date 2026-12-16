@@ -56,7 +56,7 @@ from sklearn.exceptions import ConvergenceWarning
 
 from src.engines.metrics import calculate_c_index, calculate_qini_score, holdout_metrics  # noqa: F401 (re-exported)
 
-from src.engines.pytorch_forecast import PyTorchTimeSeriesRegressor
+from src.engines.pytorch_forecast import TORCH_AVAILABLE, PyTorchTimeSeriesRegressor
 import xgboost as xgb
 import lightgbm as lgb
 try:
@@ -1050,6 +1050,9 @@ class AutoMLTrainer:
                 result.append(m)
                 continue
                 
+            if not TORCH_AVAILABLE and m in ('lstm', 'tcn') or not TRANSFORMERS_AVAILABLE and m in _DL_MODEL_KEYS:
+                continue  # would only fail, one trial after the other
+
             is_ensemble = m in _ENSEMBLE_MODEL_KEYS
             is_dl = m in _DL_MODEL_KEYS or m in _NEURAL_NET_KEYS
             

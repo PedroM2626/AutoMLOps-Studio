@@ -25,7 +25,8 @@
       "version": "81.0.0",
       "locks": [
         "requirements.txt",
-        "requirements-lite.txt"
+        "requirements-lite.txt",
+        "demo/requirements.txt"
       ],
       "tolerate_advisories_fixing_only_at": [
         "83.0.0",

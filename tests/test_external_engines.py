@@ -242,3 +242,15 @@ def test_h2o_respects_its_search_options(tmp_path):
     assert 1 <= len(board) <= 2
     assert all(row.startswith(("DRF", "GLM", "XRT")) for row in board), board
     assert mlflow.get_run(job.mlflow_run_id).data.params["option_max_models"] == "2"
+
+
+@pytest.mark.parametrize("engine,options", [
+    ("flaml", {"max_iter": 12}), ("h2o", {"max_models": 2, "exclude_algos": ["DeepLearning", "StackedEnsemble"]}),
+])
+def test_search_without_a_time_limit_ends_by_itself(engine, options, tmp_path):
+    reason = catalog.unavailable_reason(engine, "classification", "tabular")
+    if reason:
+        pytest.skip(reason)
+    config = build_config(engine, "tabular", "classification", tmp_path) | {"time_budget": 0, "engine_options": options}
+    job = run_job(config, tmp_path)
+    assert mlflow.get_run(job.mlflow_run_id).data.params["time_budget_s"] == "no limit"

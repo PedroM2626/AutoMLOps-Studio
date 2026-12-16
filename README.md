@@ -12,7 +12,7 @@
 
 **AutoMLOps Studio** is an end-to-end educational and practical platform designed to simplify the Machine Learning lifecycle. Developed **by a student, for students**, the project provides an intuitive interface to explore everything from data ingestion to production model monitoring, applying the best MLOps principles at every stage.
 
-**🔗 Live Demo:** the platform is deployed on [Streamlit Cloud](https://automlops-studio.streamlit.app/).
+**🔗 Live Demo:** a light version of the platform, for [Streamlit Cloud](https://automlops-studio.streamlit.app/). It trains tables with the Studio's models and FLAML; PyTorch (vision, Transformers, reinforcement learning), AutoGluon, H2O and Lale are left out.
 
 > 📖 For the full in-depth documentation, see [`docs/DOCUMENTATION.md`](docs/DOCUMENTATION.md). Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -87,12 +87,15 @@ The wizard's *model source* is either the Studio's own Optuna engine, which cove
 |---|---|---|---|---|---|---|
 | **AutoGluon** | classification, regression, multi-label, multi-task, multi-output regression | classification, regression | classification, regression | classification, multi-label | — | — |
 | **FLAML** | the same five, plus ranking | — | — | — | yes | — |
-| **H2O AutoML** | classification, regression | — | — | — | — | a Java runtime |
-| **Lale** | classification, regression | — | — | — | — | — |
+| **H2O AutoML** | the same five | — | — | — | — | a Java runtime |
+| **Lale** | the same five | — | — | — | — | — |
 
 - The app offers only the engines that are installed and says why another one is missing.
 - External engines receive the raw columns and do their own preprocessing, so the wizard skips the Studio's preprocessing, model and tuning steps for them.
-- Optional settings: the learners FLAML may use, and for H2O the maximum number of models, excluded algorithms and class balancing.
+- With several target columns, an engine trains one model per column.
+- Optional settings: for FLAML, the learners it may use and the maximum number of trials; for H2O, the maximum number of models, excluded algorithms and class balancing.
+- AutoGluon, FLAML and H2O can train without a time limit. FLAML and H2O then stop at the maximum number of trials or models.
+- FLAML models on numeric columns can be exported to ONNX when the winner is a random forest, extra trees or a logistic regression. The Registry page also predicts with ONNX files made anywhere, as long as they read table rows.
 - Every engine is scored by the same code on the same holdout rows, which the engine never sees during training.
 - AutoGluon downloads a pretrained model from the Hugging Face Hub the first time it trains on text or images.
 
@@ -221,6 +224,7 @@ AutoMLOps-Studio/
 ├── pyproject.toml          # Dependency extras, pytest / coverage / ruff configuration
 ├── requirements.txt        # Frozen dependency lock with every engine
 ├── requirements-lite.txt   # Frozen lock without AutoGluon, H2O and Lale
+├── demo/                   # Entry point and lock of the online demo (no PyTorch)
 ├── scripts/                # Lock updates, audit exceptions, Python runtime of the desktop app
 ├── assets/icon.png         # Desktop app icon
 ├── .github/workflows/      # ci.yml, build-electron.yml, release.yml, security-bump.yml
@@ -244,12 +248,13 @@ python -m venv venv
 venv\Scripts\activate          # Windows (use `source venv/bin/activate` on Linux/macOS)
 pip install -r requirements.txt
 ```
-Two frozen locks are provided:
+Three frozen locks are provided:
 
 | File | Contents |
 |---|---|
 | `requirements.txt` | Everything, including AutoGluon, FLAML, H2O and Lale, plus the test tools |
 | `requirements-lite.txt` | The same app without AutoGluon, H2O, Lale and the test tools. FLAML is included |
+| `demo/requirements.txt` | The online demo: as above, also without PyTorch, Transformers and reinforcement learning |
 
 For a custom install, `pyproject.toml` defines extras on top of the core: `pip install -e ".[vision]"`, `".[nlp]"`, `".[rl]"`, `".[box2d]"` (LunarLander / BipedalWalker; needs a C++ toolchain and SWIG where no wheel exists), `".[flaml]"`, `".[autogluon]"`, `".[h2o]"`, `".[lale]"`, `".[engines]"` (all four) and `".[dev]"`.
 
@@ -354,7 +359,7 @@ ruff check .                            # correctness lint (same as CI)
 ## 🔁 CI/CD
 
 Four GitHub Actions workflows keep the project healthy:
-- **CI** (`ci.yml`): on every push/PR — a `lint` job (`ruff check .`), a `test` job (Python 3.13, `pytest` with coverage uploaded as an artifact, Hugging Face model cache), an `audit` job (`pip-audit` on both locks and `npm audit`) and a `compose` job that validates `docker-compose.yml`. On pull requests and pushes to the main branch, an `engines` job also trains and serves a model with every external engine.
+- **CI** (`ci.yml`): on every push/PR — a `lint` job (`ruff check .`), a `test` job (Python 3.13, `pytest` with coverage uploaded as an artifact, Hugging Face model cache), a `demo` job (the app with the packages of the online demo), an `audit` job (`pip-audit` on every lock and `npm audit`) and a `compose` job that validates `docker-compose.yml`. On pull requests and pushes to the main branch, an `engines` job also trains and serves a model with every external engine.
 - **Build Desktop App** (`build-electron.yml`): on pushes to `main`/`master` (and manually) — builds Electron installers on Windows, macOS, and Ubuntu (Node.js 22), checks that the packaged Python can import the app, and uploads them as artifacts.
 - **Release** (`release.yml`): on a `v*` tag push (and manually) — builds the same three installers and publishes them as a GitHub Release with notes taken from `git log`.
 - **Security bump** (`security-bump.yml`): twice a week (and manually) — moves the pins `pip-audit` can fix and opens a pull request. It never merges.

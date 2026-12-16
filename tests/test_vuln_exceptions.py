@@ -21,7 +21,7 @@ from audit_exceptions import (  # noqa: E402
     pinned_versions,
 )
 
-LOCKS = ("requirements.txt", "requirements-lite.txt")
+LOCKS = ("requirements.txt", "requirements-lite.txt", "demo/requirements.txt")
 
 
 def _write_lock(tmp_path, name, text):
@@ -34,6 +34,13 @@ def test_every_lock_named_by_a_row_exists():
     for entry in load_entries():
         for lock in entry["locks"]:
             assert Path(lock).is_file(), f"{entry['package']} names a missing lock: {lock}"
+
+
+def test_the_demo_lock_is_not_taken_for_the_main_one():
+    """Both files are called requirements.txt; the rows for pillow 12 and h2o are not the demo's."""
+    flags = flags_for("demo/requirements.txt", records=[])
+    assert flags == []
+    assert "--ignore-vuln=CVE-2024-7768" in flags_for("requirements.txt", records=[])
 
 
 def test_rows_have_a_reason_and_a_revisit_condition():
@@ -168,7 +175,7 @@ def test_the_caps_behind_the_rows_still_exist():
 
 
 def test_locks_match_what_pyproject_asks_for():
-    """Both locks come from pyproject.toml; a requirement edited there without recompiling is caught."""
+    """The locks come from pyproject.toml; a requirement edited there without recompiling is caught."""
     import tomllib
 
     from packaging.requirements import Requirement

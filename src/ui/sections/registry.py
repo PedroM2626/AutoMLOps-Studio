@@ -11,6 +11,84 @@ from src.ui.common import (
 
 
 def render():
+    _render_models()
+    _render_onnx_file()
+
+
+def _render_onnx_file():
+    """Predict with an .onnx file, whether or not this app wrote it."""
+    import pandas as pd
+
+    from src.core.onnx_inference import OnnxTableModel
+
+    st.divider()
+    with st.expander("🧊 Predict with an ONNX file"):
+        st.caption("For models that read table rows. The file runs on this machine; nothing is registered.")
+        model_file = st.file_uploader("ONNX model", type=["onnx"], key="onnx_model_file")
+        rows_file = st.file_uploader("Rows (CSV or Excel)", type=["csv", "xlsx", "xls"], key="onnx_rows_file")
+        if not model_file:
+            return
+        try:
+            model = OnnxTableModel(model_file.getvalue())
+        except ValueError as error:
+            st.error(str(error))
+            return
+        st.caption("Inputs: " + "; ".join(f"`{i.name}` {i.type} {i.shape}" for i in model.inputs))
+        if model.features:
+            st.caption("Columns it was trained on: " + ", ".join(model.features))
+        if not rows_file:
+            return
+        try:
+            is_csv = rows_file.name.lower().endswith(".csv")
+            frame = pd.read_csv(rows_file) if is_csv else pd.read_excel(rows_file)
+            frame.columns = [str(name) for name in frame.columns]
+            columns = None
+            if model.matrix:
+                columns = st.multiselect(
+                    "Columns, in the order the model expects", list(frame.columns),
+                    default=model.default_columns(frame), key=f"onnx_columns_{model_file.name}_{rows_file.name}")
+            if st.button("🏃 Predict", type="primary", key="onnx_predict"):
+                answers = model.predict(frame, columns)
+                table = pd.concat([frame, answers.add_prefix("onnx_")], axis=1)
+                st.dataframe(table, use_container_width=True)
+                st.download_button("Download Predictions", table.to_csv(index=False).encode("utf-8"),
+                                   "onnx_predictions.csv", "text/csv", key="onnx_download")
+        except Exception as error:
+            st.error(f"ONNX prediction failed: {error}")
+
+
+def _offer_studio_onnx(model_name, version):
+    """Convert a model of the Studio engine and show its download button."""
+    from mlflow.sklearn import load_model as ml_load_skl
+    from src.engines.classical import export_model_to_onnx
+    from src.tracking.mlflow import get_model_signature
+
+    signature = get_model_signature(model_name, version)
+    input_cols = None
+    if signature is not None and signature.inputs is not None:
+        # input_names() covers every stored schema; pandas_schema is only
+        # filled in when mlflow persisted pandas metadata, and a JSON schema
+        # has none - the feature count is the same information either way.
+        input_cols = list(signature.inputs.input_names() or [])
+        if not input_cols and getattr(signature.inputs, "pandas_schema", None) is not None:
+            input_cols = list(signature.inputs.pandas_schema.columns)
+
+    if not input_cols:
+        st.error("This registered model's signature does not name its inputs, so the "
+                 "feature count cannot be inferred. Export ONNX from the "
+                 "Experiments page while its dataset is loaded.")
+    else:
+        skl_model = ml_load_skl(f"models:/{model_name}/{version}")
+        export_dir = os.path.join(os.getcwd(), "tmp", "exports")
+        os.makedirs(export_dir, exist_ok=True)
+        onnx_filename = os.path.join(export_dir, f"exported_{model_name}_v{version}.onnx")
+        export_model_to_onnx(skl_model, np.zeros((1, len(input_cols))), onnx_filename)
+        with open(onnx_filename, "rb") as onnx_fh:
+            st.download_button("📥 Click to Download ONNX", onnx_fh, file_name=os.path.basename(onnx_filename))
+        st.success(f"Converted {len(input_cols)} inputs to ONNX.")
+
+
+def _render_models():
     st.markdown("""
     <div class='hero-header'>
       <div class='hero-title'>📦 Model Registry & Deployment</div>
@@ -94,36 +172,16 @@ loaded_model = mlflow.pyfunc.load_model("models:/{selected_model_name}/{selected
                 if st.button("🧊 Download as ONNX", use_container_width=True):
                     with st.spinner("Converting to ONNX..."):
                         try:
-                            if ((model_details or {}).get("tags") or {}).get("external_engine") == "true":
-                                raise ValueError("this model comes from an external engine, and ONNX export only "
-                                                 "covers models of the Studio engine. Use the API bundle instead")
-                            from mlflow.sklearn import load_model as ml_load_skl
-                            from src.engines.classical import export_model_to_onnx
-                            from src.tracking.mlflow import get_model_signature
-
-                            signature = get_model_signature(selected_model_name, selected_version)
-                            input_cols = None
-                            if signature is not None and signature.inputs is not None:
-                                # input_names() covers every stored schema; pandas_schema is only
-                                # filled in when mlflow persisted pandas metadata, and a JSON schema
-                                # has none - the feature count is the same information either way.
-                                input_cols = list(signature.inputs.input_names() or [])
-                                if not input_cols and getattr(signature.inputs, "pandas_schema", None) is not None:
-                                    input_cols = list(signature.inputs.pandas_schema.columns)
-
-                            if not input_cols:
-                                st.error("This registered model's signature does not name its inputs, so the "
-                                         "feature count cannot be inferred. Export ONNX from the "
-                                         "Experiments page while its dataset is loaded.")
+                            run_tags = (model_details or {}).get("tags") or {}
+                            if run_tags.get("external_engine") == "true":
+                                if run_tags.get("engine") != "flaml":
+                                    raise ValueError("among the external engines, only FLAML models can be exported. "
+                                                     "Use the API bundle instead")
+                                from src.ui.external import offer_flaml_onnx
+                                offer_flaml_onnx(f"models:/{selected_model_name}/{selected_version}",
+                                                  f"{selected_model_name}_v{selected_version}")
                             else:
-                                skl_model = ml_load_skl(f"models:/{selected_model_name}/{selected_version}")
-                                export_dir = os.path.join(os.getcwd(), "tmp", "exports")
-                                os.makedirs(export_dir, exist_ok=True)
-                                onnx_filename = os.path.join(export_dir, f"exported_{selected_model_name}_v{selected_version}.onnx")
-                                export_model_to_onnx(skl_model, np.zeros((1, len(input_cols))), onnx_filename)
-                                with open(onnx_filename, "rb") as onnx_fh:
-                                    st.download_button("📥 Click to Download ONNX", onnx_fh, file_name=os.path.basename(onnx_filename))
-                                st.success(f"Converted {len(input_cols)} inputs to ONNX.")
+                                _offer_studio_onnx(selected_model_name, selected_version)
                         except Exception as e:
                             st.error(f"ONNX conversion failed: {e}")
 

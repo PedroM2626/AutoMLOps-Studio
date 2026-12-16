@@ -100,6 +100,12 @@ def train(spec: TrainSpec, model_dir: str) -> TrainResult:
         raise ValueError(f"FLAML does not train {spec.task} with: {', '.join(unknown)}.")
     if chosen:
         extra["estimator_list"] = chosen
+    if spec.options.get("max_iter"):
+        extra["max_iter"] = int(spec.options["max_iter"])
+    elif spec.time_budget is None:
+        # FLAML would fit each learner once; its early_stop waits for a convergence that
+        # did not come within minutes on 120 rows.
+        raise ValueError("Without a time limit, FLAML needs a maximum number of trials.")
 
     rows, files, configs = [], {}, {}
     for index, target in enumerate(spec.targets):
@@ -107,7 +113,7 @@ def train(spec: TrainSpec, model_dir: str) -> TrainResult:
         settings = {
             "task": task,
             "metric": metric,
-            "time_budget": spec.budget_per_target,
+            "time_budget": -1 if spec.time_budget is None else spec.budget_per_target,
             "seed": spec.seed,
             "n_jobs": spec.n_jobs,
             "log_file_name": os.path.join(spec.work_dir, f"flaml_{index}.log"),
@@ -119,7 +125,7 @@ def train(spec: TrainSpec, model_dir: str) -> TrainResult:
         if spec.folds > 1 and task in ("classification", "regression"):
             settings.update(eval_method="cv", n_splits=spec.folds)
         automl = AutoML()
-        logger.info("FLAML: searching '%s' for %ss (metric: %s)", target, settings["time_budget"], metric)
+        logger.info("FLAML: searching '%s' (%s, metric: %s)", target, spec.budget_text, metric)
         automl.fit(X_train=frame[features], y_train=frame[target], **settings)
         if not automl.best_estimator:
             raise RuntimeError(f"FLAML found no model for '{target}'. Raise the time budget.")

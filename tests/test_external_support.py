@@ -180,8 +180,8 @@ def registered(tmp_path, monkeypatch):
                                                   labels.transform(spec.frame["y"]))
     folder = tmp_path / "model"
     folder.mkdir()
-    joblib.dump({"encoder": encoder, "model": model, "label_encoder": labels}, folder / "model.joblib")
-    result = TrainResult("test", pd.DataFrame(), serving={"file": "model.joblib"}, packages=["scikit-learn"])
+    joblib.dump({"encoder": encoder, "model": model, "label_encoder": labels}, folder / "target_0.joblib")
+    result = TrainResult("test", pd.DataFrame(), serving={"files": {"y": "target_0.joblib"}}, packages=["scikit-learn"])
     runner._write_manifest({"engine": "lale"}, spec, result, schema, str(folder))
     experiment = mlflow.create_experiment("e", artifact_location=(tmp_path / "artifacts").as_uri())
     with mlflow.start_run(experiment_id=experiment) as run:
@@ -367,6 +367,8 @@ def test_loaded_rows_are_dropped_when_the_dataset_changes(tmp_path, monkeypatch)
     ("autogluon", "classification", {}), ("flaml", "forecast", {"date_col": "d"}), ("flaml", "ranking", {"group_col": "q"}),
     ("h2o", "regression", {}), ("lale", "classification", {}), ("autogluon", "regression", {"data_type": "multimodal"}),
     ("autogluon", "image_classification", {"data_type": "image"}),
+    ("flaml", "classification", {"time_budget": None, "options": {"max_iter": 5}}), ("lale", "multi_regression", {"time_budget": None}),
+    ("h2o", "multi_task", {"time_budget": None, "options": {"max_models": 3}}),
 ])
 def test_generated_notebooks_are_valid_python(engine, task, extra, tmp_path):
     import ast

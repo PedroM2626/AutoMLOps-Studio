@@ -198,11 +198,12 @@ Supporting packages:
   are not supported: several pinned packages no longer publish builds for them.
 - `requirements.txt` is the frozen lock with every engine and the test tools; CI and Docker
   install it. `requirements-lite.txt` leaves out AutoGluon, H2O, Lale and the test tools;
-  the desktop installers carry it. Both resolve on Windows, Linux and Apple Silicon macOS, and on Windows
+  the desktop installers carry it. `demo/requirements.txt` also leaves out PyTorch and what
+  depends on it, for the online demo (see 11.6). All of them resolve on Windows, Linux and Apple Silicon macOS, and on Windows
   they bring the CPU build of PyTorch. `pyproject.toml` lists only the direct
   dependencies as compatible ranges, with extras for custom installs (see 3.2).
 
-To change a dependency, edit `pyproject.toml` and regenerate both locks (needs
+To change a dependency, edit `pyproject.toml` and regenerate the locks (needs
 `pip install uv pip-audit`):
 
 ```bash
@@ -538,6 +539,14 @@ Windows Task Scheduler or a CI schedule and act on the exit code.
   into a zip archive. Models of external engines are supported; the Dockerfile of an
   H2O model also installs a Java runtime. Wired into the Registry & Deploy section of the GUI.
 
+#### `onnx_inference.py` — `OnnxTableModel`
+
+- **Purpose:** predict table rows with an ONNX file, made here or elsewhere. Used by *Predict with
+  an ONNX file* on the Registry page.
+- **API:** `OnnxTableModel(content).predict(frame, columns)` returns one column per output value.
+  It accepts one matrix input or one input per column, of number or text type; inputs with more
+  than two dimensions (images) are refused.
+
 #### `notebook_generator.py` — `WhiteboxNotebookGenerator`
 
 - **Purpose:** reproducibility/white-box output of the winning pipeline.
@@ -602,7 +611,7 @@ rows so that only comparable jobs are compared. `LOWER_IS_BETTER` lists the erro
 
 #### `model_info.py`
 
-`get_technical_explanation`, `export_model_to_onnx`, and the joblib
+`get_technical_explanation`, `export_model_to_onnx` (models of the Studio engine), and the joblib
 `save_pipeline` / `load_pipeline` pair.
 
 #### `vision.py` — `CVAutoMLTrainer`
@@ -668,11 +677,12 @@ classical engine uses for the `forecast` task.
 | `base.py` | `TrainSpec` (what an engine receives) and `TrainResult` (what it returns). |
 | `autogluon_engine.py` | `TabularPredictor` for tables, `MultiModalPredictor` for text, images and mixed columns. Multi-target tasks train one predictor per column. |
 | `flaml_engine.py` | FLAML `AutoML`, including its time-series and ranking tasks. |
-| `h2o_engine.py` | `H2OAutoML` on a private Java cluster bound to `127.0.0.1`, which ends with the job. |
-| `lale_engine.py` | Hyperopt over a small planned scikit-learn pipeline. |
+| `h2o_engine.py` | `H2OAutoML` on a private Java cluster bound to `127.0.0.1`, which ends with the job. One search per target in the same cluster. |
+| `lale_engine.py` | Hyperopt over a small planned scikit-learn pipeline, once per target. |
 | `images.py` | Reads an image archive (one folder per class, or a CSV of labels) with path checks. |
 | `runner.py` | `run_external_job(config)`: prepares the rows, splits the holdout, trains, scores and logs the run, the model and the notebook to MLflow. |
 | `serving_model.py` | `EngineModel`, the MLflow model of all four engines. It is logged as the model's own code and imports nothing from `src`, so it loads outside the Studio. |
+| `onnx_export.py` | `export_flaml()`: ONNX files from FLAML's scikit-learn models, with its gap filling and the class labels. |
 | `saliency.py` | `occlusion_map()`: covers an image patch by patch and measures how much the predicted class loses. |
 
 See [Section 6.1](#61-external-automl-engines) for what they support and their limits.
@@ -773,7 +783,7 @@ SHAP-based model explanations, used by `classical.py` to produce SHAP plots.
 | `sections/automl.py` | The wizard-style AutoML pipeline for tabular and vision tasks (the largest module). |
 | `sections/reinforcement_learning.py` | Online RL, offline RL and trajectory visualisation. |
 | `sections/experiments.py` | Job dashboard, live logs and historic MLflow runs. |
-| `sections/registry.py` | Model registry, inference playground, Hugging Face deploy and API bundle export. |
+| `sections/registry.py` | Model registry, inference playground, prediction with an ONNX file, Hugging Face deploy and API bundle export. |
 | `sections/monitoring.py` | Telemetry drift matrix and model robustness / stability analysis. |
 | `sections/whatif.py` | What-If simulator with live predictions and local SHAP explanations. |
 
@@ -877,11 +887,13 @@ engine. Image tasks offer the same choice in the Vision Studio.
 |---|---|---|---|---|---|---|
 | **AutoGluon** | classification, regression, `multi_label`, `multi_task`, `multi_regression` | classification, regression | classification, regression | `image_classification`, `image_multi_label` | — | — |
 | **FLAML** | the same five, plus ranking | — | — | — | yes | — |
-| **H2O AutoML** | classification, regression | — | — | — | — | a Java runtime |
-| **Lale** | classification, regression | — | — | — | — | — |
+| **H2O AutoML** | the same five | — | — | — | — | a Java runtime |
+| **Lale** | the same five | — | — | — | — | — |
 
 **How a job runs**
 
+- With several targets (multi-label, multi-task, multi-output regression), the engine trains one
+  model per column and splits the time budget between them.
 - The engine receives the raw columns chosen in step 1 and does its own preprocessing. The
   Studio's preprocessing, model selection and tuning steps are skipped.
 - A holdout is set aside first and never reaches the engine. `holdout_metrics` scores every
@@ -898,6 +910,7 @@ engine. Image tasks offer the same choice in the Vision Studio.
   training data is loaded in the training process, because starting loader processes there costs
   more than it saves.
 - **FLAML:** *Estimators* limits the learners of the search; empty leaves the choice to FLAML.
+  *Maximum number of trials* ends the search early and is required without a time limit.
   Forecasting predicts the whole horizon from the dates (multi-step), while the Studio's
   own forecasters predict one step from recent values. Their scores answer different questions.
   It needs one row per date. Ranking needs the column that identifies each query and integer
@@ -910,11 +923,20 @@ engine. Image tasks offer the same choice in the Vision Studio.
   H2O's paid edition since 3.46.0.12. The version is fixed at 3.46.0.12, since 3.48 asks for a
   licence to train.
 - **Lale:** searches a scaler or PCA followed by a linear model or a random forest. The time budget
-  bounds a small number of evaluations: 5, or 10 from 300 seconds on.
+  bounds a small number of evaluations per target: 5, or 10 from 300 seconds on.
+- **No time limit:** AutoGluon trains every model of the preset to the end. FLAML stops at the
+  maximum number of trials and H2O at the maximum number of models, both required in that case.
+  Lale has no such option, because its number of evaluations is already fixed. The *custom*
+  training mode of the Studio's own engine has the same option: every model runs all its trials.
+- **ONNX:** FLAML models are exported from Experiments and from the Registry page when every
+  column used is numeric and the best learner is `rf`, `extra_tree`, `lrl1` or `lrl2`.
+  Forecasting and ranking are not covered. The file reads one float matrix, with NaN for gaps,
+  answers with the original class labels and names its columns in the `feature_names` metadata.
+  With several targets the download is a ZIP with one file per target.
 
 **Limits**
 
-- No pause and resume, no semi-supervised training, no ONNX export, no SHAP explanation and no
+- No pause and resume, no semi-supervised training, no SHAP explanation and no
   stability analysis for these models. Image classifiers have an occlusion map in the inference
   playground instead.
 - The training budget covers the search. Preparing the data, scoring and saving come on top.
@@ -924,11 +946,10 @@ engine. Image tasks offer the same choice in the Vision Studio.
 **Coming from Multi-AutoML-Interface**
 
 - Not carried over: PyCaret and TPOT (no version of either works with the packages the other
-  engines need on Python 3.13), AutoKeras, and AutoGluon's time-series predictor. Forecasting is
-  covered by FLAML and by the Studio's own models.
-- Functions without an equivalent here: multi-task training with H2O and Lale, training without a
-  time limit, ONNX export of the external engines' models, loading an ONNX file to predict in the
-  inference playground, downloading models from the Hugging Face Hub, DVC versioning (the Data Lake
+  engines need on Python 3.13), and AutoKeras, which the old project no longer offered because its
+  last release fails with the current Keras. AutoGluon forecast there as a regression on lag
+  columns; here forecasting is covered by FLAML and by the Studio's own models.
+- Functions without an equivalent here: downloading models from the Hugging Face Hub, DVC versioning (the Data Lake
   keeps dated versions instead), low disk space warnings and the Render configuration.
 - Its runs are stored in `mlruns/` files and are not imported into the Studio's `mlflow.db`.
 
@@ -1076,8 +1097,9 @@ are not installed, need Java for H2O, and download pretrained models for AutoGlu
 | `test_reflex_services.py` | asserts the legacy Reflex module is gone |
 | `test_interface_simulation_unified.py` | unittest-based unified interface simulation |
 | `test_external_support.py` | external engines without training: catalog, holdout metrics and fingerprint, input types, image archives, registry and API bundle, occlusion map, wizard, comparison tables, notebooks, jobs ending with the app |
-| `test_recovered_options.py` | Excel uploads, settings of FLAML and H2O, strict cross-validation, DFS features on new rows |
-| `test_external_engines.py` | marker `engine`: every catalog row trains, logs, reloads and predicts; every FLAML estimator offered trains alone; H2O search options; cancelling H2O ends its Java process |
+| `test_recovered_options.py` | Excel uploads, settings of FLAML and H2O, no time limit, ONNX export and prediction, strict cross-validation, DFS features on new rows |
+| `test_demo_app.py` | entry point and lock of the online demo |
+| `test_external_engines.py` | marker `engine`: every catalog row trains, logs, reloads and predicts; every FLAML estimator offered trains alone; H2O search options; searches without a time limit; cancelling H2O ends its Java process |
 | `test_vuln_exceptions.py` | the audit's tolerated advisories still match the locks, the caps behind them still exist, and both locks satisfy `pyproject.toml` |
 | `test_docs_consistency.py` | versions, Python version, pinned packages, external engines, test/module/workflow lists, API routes, environment variables, RL environments and task types stated in the docs match the code |
 
@@ -1094,9 +1116,12 @@ are not installed, need Java for H2O, and download pretrained models for AutoGlu
   caching, a cache of `~/.cache/huggingface`, `pip install -r requirements.txt`,
   then `pytest --cov ... tests/` with `API_SECRET_KEY=ci-test-key`. The
   `coverage.xml` report is uploaded as an artifact (7 days).
+- **`demo` job:** installs `demo/requirements.txt` and runs the interface, FLAML, ONNX and Data Lake
+  tests without PyTorch.
 - **`engines` job:** on pull requests and on pushes to `main` / `master`, with Java 17 and a
   90-minute timeout: `pytest -m engine`.
-- **`audit` job:** `pip-audit` on `requirements.txt` and `requirements-lite.txt`, and
+- **`audit` job:** `pip-audit` on `requirements.txt`, `requirements-lite.txt` and
+  `demo/requirements.txt`, and
   `npm audit --audit-level=high`. An advisory that cannot be fixed is a row of
   `.github/vuln-exceptions.json` with its reason and what would remove it. A row stops applying
   when the pinned version changes.
@@ -1189,6 +1214,17 @@ registered model from MLflow and produces a zip containing:
 Unzip the bundle and run it independently of the Studio. The bundle's service is
 simpler than `api.py`: it has `/health` and `/predict` but not the API key, rate
 limit or metrics, so put it behind your own gateway if it is exposed.
+
+### 11.6 Online demo on Streamlit Cloud
+
+`demo/streamlit_app.py` runs the same app, and Streamlit Cloud installs the `requirements.txt` next
+to the file it runs. `demo/requirements.txt` has the Studio's scikit-learn, boosting and statistics
+models and FLAML. Vision, Transformers and reinforcement learning need PyTorch and are not
+available there; AutoGluon, H2O and Lale are left out as well.
+
+To deploy it, create an app with this repository, branch `main`, main file
+`demo/streamlit_app.py` and, under *Advanced settings*, **Python 3.13**. An app that already exists
+with another Python version has to be deleted and created again; its address can be reused.
 
 ---
 

@@ -35,7 +35,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if git diff --quiet -- requirements.txt requirements-lite.txt; then
+          if git diff --quiet -- requirements.txt requirements-lite.txt demo/requirements.txt; then
             echo "Nothing to upgrade."
             exit 0
           fi
@@ -55,7 +55,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add requirements.txt requirements-lite.txt
+          git add requirements.txt requirements-lite.txt demo/requirements.txt
           git commit -m "fix(deps): move the pins the audit flagged to their fix releases"
           git push origin "$branch"
           gh pr create --title "fix(deps): security bump $(date -u +%Y-%m-%d)" --body-file body.md

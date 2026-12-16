@@ -19,7 +19,8 @@ class TrainSpec:
     features: list[str]
     targets: list[str]
     work_dir: str
-    time_budget: int = 120
+    # Seconds for the whole search; None lets it run until the engine itself is done.
+    time_budget: int | None = 120
     metric: str | None = None
     seed: int = 42
     folds: int = 0
@@ -38,8 +39,14 @@ class TrainSpec:
         return self.task in catalog.CLASSIFICATION_TASKS
 
     @property
-    def budget_per_target(self) -> int:
+    def budget_per_target(self) -> int | None:
+        if self.time_budget is None:
+            return None
         return max(10, int(self.time_budget / len(self.targets)))
+
+    @property
+    def budget_text(self) -> str:
+        return "no time limit" if self.time_budget is None else f"{self.budget_per_target}s"
 
 
 @dataclass

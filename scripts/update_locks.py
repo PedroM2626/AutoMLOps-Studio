@@ -1,11 +1,11 @@
-"""Regenerate requirements.txt and requirements-lite.txt from pyproject.toml.
+"""Regenerate requirements.txt, requirements-lite.txt and demo/requirements.txt from pyproject.toml.
 
     python scripts/update_locks.py                        # after editing pyproject.toml
     python scripts/update_locks.py --upgrade streamlit    # move one package (repeatable)
     python scripts/update_locks.py --fix-audit            # move what pip-audit can fix
 
 Versions already in a lock are kept unless pyproject.toml or an option above moves them, so a
-diff only shows what changed on purpose. Both locks are universal (one file for Windows, Linux
+diff only shows what changed on purpose. The locks are universal (one file for Windows, Linux
 and macOS) and need uv (`pip install uv`); --fix-audit also needs pip-audit.
 """
 import argparse
@@ -24,6 +24,8 @@ HEADER = "# Frozen lock, compiled from pyproject.toml. To update it, see docs/DO
 LOCKS = {
     "requirements.txt": ["vision", "nlp", "rl", "engines", "dev"],
     "requirements-lite.txt": ["vision", "nlp", "rl", "flaml"],
+    # Streamlit Cloud has little memory and disk: no PyTorch, so no CUDA packages either.
+    "demo/requirements.txt": ["flaml"],
 }
 
 
@@ -40,7 +42,7 @@ def compile_lock(name: str, upgrades: list[str]) -> bool:
         command += ["--upgrade-package", package]
     with tempfile.TemporaryDirectory() as folder:
         # uv reads the versions to keep from the output file it is about to replace.
-        output = Path(folder) / name
+        output = Path(folder) / Path(name).name
         output.write_text(before, encoding="utf-8")
         subprocess.run([*command, "--output-file", str(output)], cwd=ROOT, check=True)
         lines = [line for line in output.read_text(encoding="utf-8").splitlines()

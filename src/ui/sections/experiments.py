@@ -18,6 +18,7 @@ from src.ui.components import (
 
 def render():
     from src.engines.external.catalog import label as engine_label
+    from src.ui.external import budget_label
     from src.ui.external import comparison_tables
 
     jm: TrainingJobManager = st.session_state['job_manager']
@@ -201,7 +202,7 @@ def render():
                     with _ov_info_col:
                         if is_external_job:
                             st.markdown(f"**Engine:** {engine_label(job.engine)}")
-                            st.markdown(f"**Time budget:** {job.config.get('time_budget')} s")
+                            st.markdown(f"**Time budget:** {budget_label(job.config.get('time_budget'))}")
                         else:
                             _trials_done = len(job.trials_data) if job.trials_data else 0
                             # Calculate accurate total estimated trials based on models per preset
@@ -562,8 +563,19 @@ def render():
                         st.markdown("#### 📤 Export & External Deploy")
                         onnx_col, hf_col = st.columns(2)
                         with onnx_col:
-                            if is_external_job:
-                                st.caption("ONNX export only covers models of the Studio engine. Register this "
+                            if is_external_job and job.engine == "flaml":
+                                st.caption("ONNX covers numeric columns and these learners: "
+                                           "rf, extra_tree, lrl1 and lrl2.")
+                                if st.button("🔌 Export to ONNX", key=f"onnx_btn_{job.job_id}"):
+                                    with st.spinner("Converting to ONNX..."):
+                                        try:
+                                            from src.tracking.mlflow import logged_model_uri
+                                            from src.ui.external import offer_flaml_onnx
+                                            offer_flaml_onnx(logged_model_uri(job.mlflow_run_id), job.job_id)
+                                        except Exception as e:
+                                            st.error(f"ONNX Export failed: {e}")
+                            elif is_external_job:
+                                st.caption("Among the external engines, ONNX export only covers FLAML. Register this "
                                            "model to download it as an API bundle.")
                             elif st.button("🔌 Export to ONNX", key=f"onnx_btn_{job.job_id}"):
                                 with st.spinner("Converting to ONNX..."):

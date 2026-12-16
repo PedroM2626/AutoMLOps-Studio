@@ -182,15 +182,18 @@ class EngineModel(mlflow.pyfunc.PythonModel):
     def _load_lale(self):
         import joblib
 
-        self.models = {self.targets[0]: joblib.load(os.path.join(self.folder, self.manifest["file"]))}
+        self.models = {target: joblib.load(os.path.join(self.folder, name))
+                       for target, name in self.manifest["files"].items()}
 
     def _load_h2o(self):
         # The open-source edition predicts inside a cluster, so loading a model starts a small
         # local one (Java needed). It stays up until close() or the end of the process.
         with _H2O_LOCK:
-            self.models = {self.targets[0]: self._h2o_model()}
+            h2o = self._h2o_cluster()
+            self.models = {target: h2o.load_model(os.path.join(self.folder, name))
+                           for target, name in self.manifest["files"].items()}
 
-    def _h2o_model(self):
+    def _h2o_cluster(self):
         import h2o
 
         connection = h2o.connection()
@@ -198,7 +201,7 @@ class EngineModel(mlflow.pyfunc.PythonModel):
             h2o.init(ip="127.0.0.1", port=free_port(), nthreads=-1,
                      max_mem_size=os.environ.get("H2O_SERVING_MEMORY", "1G"))
         h2o.no_progress()
-        return h2o.load_model(os.path.join(self.folder, self.manifest["file"]))
+        return h2o
 
     def close(self):
         """Stop the H2O cluster, if this model uses one. Nothing to do for the other engines."""
@@ -209,12 +212,12 @@ class EngineModel(mlflow.pyfunc.PythonModel):
                 h2o.cluster().shutdown(prompt=False)
 
     # -- scoring -------------------------------------------------------------------------
-    def _score_h2o(self, frame):
+    def _score_h2o(self, target, frame):
         import h2o
 
         with _H2O_LOCK:
             rows = h2o_table(h2o_frame_values(frame))
-            scored = self.models[self.targets[0]].predict(rows)
+            scored = self.models[target].predict(rows)
             result = scored.as_data_frame()
             h2o.remove([rows, scored])
         return result.assign(predict=result["predict"].astype(str)) if self.classes else result
@@ -228,7 +231,7 @@ class EngineModel(mlflow.pyfunc.PythonModel):
     def _predict_target(self, target, frame):
         model = self.models[target]
         if self.engine == "h2o":
-            values = self._score_h2o(frame)["predict"]
+            values = self._score_h2o(target, frame)["predict"]
             values = values if target in self.classes else values.astype(float)
         elif self.engine == "lale":
             values = model["model"].predict(model["encoder"].transform(frame))
@@ -243,7 +246,7 @@ class EngineModel(mlflow.pyfunc.PythonModel):
         labels = self.classes[target]
         model = self.models[target]
         if self.engine == "h2o":
-            scored = self._score_h2o(frame).drop(columns=["predict"])
+            scored = self._score_h2o(target, frame).drop(columns=["predict"])
             by_label = {str(label): column for label, column in zip(sorted(map(str, labels)), scored.columns)}
             return pd.DataFrame({label: scored[by_label[str(label)]].to_numpy() for label in labels})
         if self.engine == "lale":

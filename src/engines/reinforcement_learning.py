@@ -22,6 +22,8 @@ try:
     STABLE_BASELINES_AVAILABLE = True
 except ImportError:
     STABLE_BASELINES_AVAILABLE = False
+    BaseCallback = object  # lets the classes below be defined
+    PPO = DQN = A2C = SAC = TD3 = None
 
 try:
     from src.core.data_lake import DataLake

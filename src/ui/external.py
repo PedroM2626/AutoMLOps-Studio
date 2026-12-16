@@ -44,6 +44,10 @@ def problem(cfg: dict) -> str | None:
         from src.engines.external.h2o_engine import BASE_ALGORITHMS
         if set(BASE_ALGORITHMS) <= set(_chosen_options(cfg).get("exclude_algos", [])):
             return "Keep at least one H2O algorithm besides StackedEnsemble."
+        if cfg.get("engine_no_limit") and not _chosen_options(cfg).get("max_models"):
+            return "Without a time limit, set the maximum number of models in the H2O settings."
+    if engine == "flaml" and cfg.get("engine_no_limit") and not _chosen_options(cfg).get("max_iter"):
+        return "Without a time limit, set the maximum number of trials in the FLAML settings."
     if data_type == catalog.MULTIMODAL:
         if not (cfg.get("selected_nlp_cols") or cfg.get("image_columns")):
             return "Choose at least one text or image column."
@@ -96,13 +100,39 @@ def _engine_radio(task: str, data_type: str, current):
                     captions=[catalog.ENGINES[engine].summary for engine in usable])
 
 
+_NO_LIMIT = {
+    "autogluon": "AutoGluon trains every model of the preset to the end. It can take hours; the job can be cancelled.",
+    "flaml": "FLAML searches until it reaches the maximum number of trials, which becomes required.",
+    "h2o": "H2O trains until it reaches the maximum number of models, which becomes required.",
+}
+
+
+def time_budget(cfg: dict) -> int:
+    """Seconds for the job; 0 means no limit. Lale never has one: it tries a fixed number of pipelines."""
+    if cfg.get("engine_no_limit") and cfg.get("engine") != "lale":
+        return 0
+    return int(cfg.get("engine_time_budget") or 120)
+
+
+def budget_label(seconds) -> str:
+    return f"{seconds} s" if seconds else "No limit"
+
+
 def _budget_and_metric(engine: str, task: str, cfg: dict, prefix: str) -> None:
     left, middle, right = st.columns(3)
     with left:
+        unlimited = bool(cfg.get("engine_no_limit")) and engine != "lale"
         cfg["engine_time_budget"] = int(st.number_input(
             "Time budget (s)", 30, 86400, int(cfg.get("engine_time_budget") or 120), step=30, key=f"{prefix}_budget",
+            disabled=unlimited,
             help="Training time for the whole job. Loading data, saving and scoring come on top. "
                  "With several targets it is split between them."))
+        if engine != "lale":
+            # The field above is drawn first, so it reads the choice of the previous run.
+            cfg["engine_no_limit"] = st.checkbox("No time limit", unlimited, key=f"{prefix}_no_limit",
+                                                 help=_NO_LIMIT[engine])
+            if cfg["engine_no_limit"] != unlimited:
+                st.rerun()
     with middle:
         metrics = SCORE_METRICS[task]
         current = cfg.get("optimization_metric")
@@ -133,17 +163,21 @@ def _engine_options(engine: str, task: str, cfg: dict) -> None:
                 "Estimators", choices, default=[e for e in options.get("estimators") or [] if e in choices],
                 key=f"wiz_ext_flaml_estimators_{task}", placeholder="Automatic",
                 help="Learners the search may use. Empty leaves the choice to FLAML.")
+            options["max_iter"] = int(st.number_input(
+                "Maximum number of trials", 0, 100000, int(options.get("max_iter") or 0), key="wiz_ext_flaml_trials",
+                help="0 means no maximum. The search stops at this number or at the time budget, "
+                     "whichever comes first. With several targets it applies to each one."))
     elif engine == "h2o":
         from src.engines.external.h2o_engine import ALGORITHMS
         with st.expander("🔧 H2O settings (optional)"):
             options["max_models"] = int(st.number_input(
                 "Maximum number of models", 0, 500, int(options.get("max_models") or 0), key="wiz_ext_h2o_models",
                 help="0 means no maximum. The search stops at this number or at the time budget, "
-                     "whichever comes first. Ensembles are not counted."))
+                     "whichever comes first. Ensembles are not counted. With several targets it applies to each one."))
             options["exclude_algos"] = st.multiselect(
                 "Excluded algorithms", ALGORITHMS, default=options.get("exclude_algos") or [],
                 key="wiz_ext_h2o_exclude", placeholder="None")
-            if task == "classification":
+            if task in catalog.CLASSIFICATION_TASKS:
                 options["balance_classes"] = st.checkbox(
                     "Balance classes", bool(options.get("balance_classes")), key="wiz_ext_h2o_balance",
                     help="Resamples the rows so every class weighs the same. Useful when one class is rare. "
@@ -208,11 +242,11 @@ def render_summary(cfg: dict) -> None:
     rows = [("📊 Dataset(s)", ", ".join(cfg.get("ds_list", ["-"]))),
             ("🎯 Task", cfg.get("task", "classification").replace("_", " ").title()),
             ("🤖 Engine", catalog.label(cfg["engine"])),
-            ("⏱️ Time budget", f"{cfg.get('engine_time_budget', 120)} s"),
+            ("⏱️ Time budget", budget_label(time_budget(cfg))),
             ("📈 Score metric", cfg.get("optimization_metric", "").upper())]
     if cfg["engine"] == "autogluon":
         rows.append(("🏃 Quality preset", cfg.get("engine_preset", "medium_quality")))
-    names = {"estimators": "Estimators", "max_models": "Maximum of models", "exclude_algos": "Excluded algorithms",
+    names = {"estimators": "Estimators", "max_iter": "Maximum of trials", "max_models": "Maximum of models", "exclude_algos": "Excluded algorithms",
              "balance_classes": "Balance classes"}
     for key, value in _chosen_options(cfg).items():
         rows.append((f"🔧 {names[key]}", ", ".join(value) if isinstance(value, list) else
@@ -229,7 +263,7 @@ def job_settings(cfg: dict) -> dict:
     return {
         "type": "external",
         "engine": cfg["engine"],
-        "time_budget": cfg.get("engine_time_budget", 120),
+        "time_budget": time_budget(cfg),
         "engine_preset": cfg.get("engine_preset", "medium_quality"),
         "engine_options": _chosen_options(cfg),
         "validation_strategy": "cv" if folds > 1 else "auto",
@@ -274,7 +308,7 @@ def render_vision_settings(task: str, engine: str, archive, label_csv, tracking_
     job_id = st.session_state["job_manager"].submit_job({
         "type": "external", "engine": engine, "task": task, "data_type": catalog.IMAGE,
         "image_archive": archive, "label_csv": label_csv, "test_size": test_size,
-        "time_budget": cfg["engine_time_budget"], "engine_preset": cfg.get("engine_preset"),
+        "time_budget": time_budget(cfg), "engine_preset": cfg.get("engine_preset"),
         "optimization_metric": cfg["optimization_metric"], "experiment_name": clean,
         "random_state": 42, "mlflow_tracking_uri": tracking_uri,
         "dagshub_user": os.environ.get("MLFLOW_TRACKING_USERNAME"),
@@ -312,3 +346,16 @@ def comparison_tables(jobs) -> dict:
         target = ", ".join(target) if isinstance(target, list) else target
         tables[f"{str(task).replace('_', ' ').title()} · {target} · {holdout_id}"] = table
     return tables
+
+
+def offer_flaml_onnx(uri, folder_name):
+    """Convert a FLAML model and show its download button."""
+    import mlflow
+
+    from src.engines.external.onnx_export import export_flaml
+
+    model = mlflow.pyfunc.load_model(uri).unwrap_python_model()
+    path = export_flaml(model, os.path.join(os.getcwd(), "tmp", "exports", folder_name))
+    with open(path, "rb") as handle:
+        st.download_button("📥 Click to Download ONNX", handle, file_name=os.path.basename(path))
+    st.success("Model converted to ONNX!")

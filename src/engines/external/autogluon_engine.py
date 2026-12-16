@@ -48,8 +48,8 @@ def _train_tabular(spec: TrainSpec, model_dir: str) -> TrainResult:
         frame = spec.frame[spec.features + [target]]
         metric = _metric_for(spec, frame[target])
         training_dir = os.path.join(spec.work_dir, f"fit_{index}")
-        logger.info("AutoGluon: training '%s' for %ss (%s, metric: %s)",
-                    target, spec.budget_per_target, spec.preset, metric)
+        logger.info("AutoGluon: training '%s' (%s, %s, metric: %s)",
+                    target, spec.budget_text, spec.preset, metric)
         fit_args = {"presets": spec.preset, "time_limit": spec.budget_per_target}
         if spec.folds > 1:
             fit_args["num_bag_folds"] = spec.folds
@@ -105,8 +105,8 @@ def _train_multimodal(spec: TrainSpec, model_dir: str) -> TrainResult:
     for index, target in enumerate(spec.targets):
         frame = spec.frame[spec.features + [target]]
         metric = _metric_for(spec, frame[target])
-        logger.info("AutoGluon MultiModal: training '%s' for %ss (%s, metric: %s)",
-                    target, spec.budget_per_target, preset, metric)
+        logger.info("AutoGluon MultiModal: training '%s' (%s, %s, metric: %s)",
+                    target, spec.budget_text, preset, metric)
         predictor = MultiModalPredictor(
             label=target, problem_type=_problem_type(spec, frame[target]), eval_metric=metric,
             path=os.path.join(spec.work_dir, f"fit_{index}"), presets=preset, verbosity=2,

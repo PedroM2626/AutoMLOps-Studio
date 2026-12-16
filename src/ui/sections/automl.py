@@ -1017,8 +1017,12 @@ def render():
 
                 if training_preset == "custom":
                     cfg['n_trials'] = st.number_input("Trials per model", 1, 1000, 20, key="wiz_trials")
-                    cfg['timeout'] = st.number_input("Timeout per model (s)", 10, 7200, 600, key="wiz_timeout")
-                    cfg['time_budget'] = st.number_input("Total time budget (s)", 60, 86400, 3600, key="wiz_total_time")
+                    if st.checkbox("No time limit", key="wiz_no_time_limit",
+                                   help="Every model runs all its trials. It can take hours; the job can be cancelled."):
+                        cfg['timeout'] = cfg['time_budget'] = 0  # 0 lifts the limit; None means the preset's
+                    else:
+                        cfg['timeout'] = st.number_input("Timeout per model (s)", 10, 7200, 600, key="wiz_timeout")
+                        cfg['time_budget'] = st.number_input("Total time budget (s)", 60, 86400, 3600, key="wiz_total_time")
                     cfg['early_stopping'] = st.number_input("Early Stopping (rounds)", 0, 50, 7, key="wiz_es")
                 elif training_preset == "test":
                     st.warning("⚠️ TEST MODE: 1 trial, short timeout.")
@@ -1583,6 +1587,12 @@ def render():
           <div class='hero-title'>👁️ Vision Studio</div>
                     <div class='hero-subtitle'>Train deep learning vision models for classification, multi-label, segmentation, anomaly detection, object detection and pose estimation.</div>
         </div>""", unsafe_allow_html=True)
+
+        import importlib.util
+        if importlib.util.find_spec("torch") is None or importlib.util.find_spec("torchvision") is None:
+            st.info("Vision training needs PyTorch, which is not installed here (the online demo leaves it out). "
+                    "Install it with `pip install -e \".[vision]\"`.")
+            return
 
         CV_TASKS = [
             ("image_classification", "🖼️", "Classification", "Assign a single label to an image."),

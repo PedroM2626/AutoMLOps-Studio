@@ -11,7 +11,10 @@ try:
     from torch.utils.data import TensorDataset, DataLoader
     TORCH_AVAILABLE = True
 except ImportError:
+    import types
+
     TORCH_AVAILABLE = False
+    nn = types.SimpleNamespace(Module=object)  # lets the classes below be defined
 
 
 class LSTMForecaster(nn.Module):

@@ -399,27 +399,32 @@ def generate_external_notebook(config: Dict[str, Any], spec, best_model: str, ou
         task = {"forecast": "ts_forecast", "ranking": "rank"}.get(
             spec.task, "classification" if spec.is_classification else "regression")
         extra = ""
+        limit = f"time_budget=-1, max_iter={spec.options.get('max_iter')}" if budget is None else f"time_budget={budget}"
         if spec.task == "forecast":
             extra = f", time_col={_py_literal(spec.date_col)}, period={int(spec.horizon)}"
         elif spec.task == "ranking":
             extra = f", groups=train.groupby({_py_literal(spec.group_col)}, sort=False).size().tolist()"
         fit = ("from flaml import AutoML\n\nmodels = {}\nfor target in targets:\n    models[target] = AutoML()\n"
                f"    models[target].fit(X_train=train[features], y_train=train[target], task={_py_literal(task)},\n"
-               f"                       time_budget={budget}, seed={spec.seed}{extra})\n"
+               f"                       {limit}, seed={spec.seed}{extra})\n"
                "    print(target, models[target].best_estimator, models[target].best_config)")
         score = "predictions = {target: models[target].predict(test[features]) for target in targets}\npredictions"
     elif engine == "h2o":
-        convert = "\nframe[targets[0]] = frame[targets[0]].asfactor()" if spec.is_classification else ""
+        convert = "    frame[target] = frame[target].asfactor()\n" if spec.is_classification else ""
+        limit = f"max_models={spec.options.get('max_models')}" if budget is None else f"max_runtime_secs={budget}"
         fit = ("import h2o\nfrom h2o.automl import H2OAutoML\n\nh2o.init()\n"
-               f"frame = h2o.H2OFrame(train[features + targets]){convert}\n"
-               f"automl = H2OAutoML(max_runtime_secs={budget}, seed={spec.seed})\n"
-               "automl.train(x=features, y=targets[0], training_frame=frame)\nautoml.leaderboard")
-        score = "automl.leader.predict(h2o.H2OFrame(test[features])).as_data_frame().head()"
+               "models = {}\nfor target in targets:\n"
+               f"    frame = h2o.H2OFrame(train[features + [target]])\n{convert}"
+               f"    automl = H2OAutoML({limit}, seed={spec.seed})\n"
+               "    automl.train(x=features, y=target, training_frame=frame)\n"
+               "    print(target, automl.leaderboard)\n    models[target] = automl.leader")
+        score = ("rows = h2o.H2OFrame(test[features])\n"
+                 "{target: models[target].predict(rows).as_data_frame().head() for target in targets}")
     else:
         operators = (("LogisticRegression", "RandomForestClassifier") if spec.is_classification
                      else ("LinearRegression", "RandomForestRegressor"))
         metric = "accuracy" if spec.is_classification else "r2"
-        evaluations = 10 if spec.time_budget >= 300 else 5
+        evaluations = 10 if spec.time_budget is None or spec.time_budget >= 300 else 5
         fit = ("from lale.lib.lale import Hyperopt\n"
                f"from lale.lib.sklearn import MinMaxScaler, PCA, {', '.join(operators)}\n"
                "from sklearn.compose import make_column_selector, make_column_transformer\n"
@@ -431,10 +436,12 @@ def generate_external_notebook(config: Dict[str, Any], spec, best_model: str, ou
                "                   OrdinalEncoder(handle_unknown='use_encoded_value', unknown_value=-1)),\n"
                "     make_column_selector(dtype_exclude='number')))\n"
                f"planned = (MinMaxScaler | PCA) >> ({' | '.join(operators)})\n"
-               f"search = Hyperopt(estimator=planned, max_evals={evaluations}, cv=3, scoring='{metric}')\n"
-               "model = search.fit(encoder.fit_transform(train[features]), train[targets[0]].to_numpy())\n"
-               "model.summary()")
-        score = "model.predict(encoder.transform(test[features]))[:10]"
+               "encoded = encoder.fit_transform(train[features])\nmodels = {}\nfor target in targets:\n"
+               f"    search = Hyperopt(estimator=planned, max_evals={evaluations}, cv=3, scoring='{metric}')\n"
+               "    models[target] = search.fit(encoded, train[target].to_numpy())\n"
+               "    print(target, models[target].summary())")
+        score = ("rows = encoder.transform(test[features])\n"
+                 "{target: models[target].predict(rows)[:10] for target in targets}")
 
     nb.cells = [
         nbf.v4.new_markdown_cell(intro),

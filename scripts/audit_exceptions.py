@@ -22,7 +22,8 @@ import re
 import sys
 from pathlib import Path
 
-EXCEPTIONS = Path(__file__).resolve().parent.parent / ".github" / "vuln-exceptions.json"
+ROOT = Path(__file__).resolve().parent.parent
+EXCEPTIONS = ROOT / ".github" / "vuln-exceptions.json"
 ID_SHAPE = re.compile(r"^(GHSA|CVE|PYSEC|BIT)-[0-9A-Za-z-]+$")
 CAP_FIELD = "tolerate_advisories_fixing_only_at"
 
@@ -67,6 +68,12 @@ def load_entries(path=EXCEPTIONS):
             if not ID_SHAPE.match(vuln_id):
                 raise ValueError(f"{entry['package']}: {vuln_id} is not a GHSA/CVE/PYSEC id")
     return entries
+
+
+def name_of(lock_path):
+    """The lock as the rows name it: its path in the repository, because two share a file name."""
+    path = Path(lock_path).resolve()
+    return path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.name
 
 
 def rows_for(entries, lock):
@@ -120,7 +127,7 @@ def flags_for(lock_path, entries=None, lock_name=None, records=None):
     still describe the lock the user installs.
     """
     entries = load_entries() if entries is None else entries
-    lock = lock_name or Path(lock_path).name
+    lock = lock_name or name_of(lock_path)
     pins = pinned_versions(lock_path)
     flags, applied, auto = [], [], []
     for entry in rows_for(entries, lock):

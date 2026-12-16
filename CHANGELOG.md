@@ -17,11 +17,16 @@ repository is discontinued.
 - **Same-holdout comparison** of finished jobs in Experiments, across engines.
 - **Occlusion map** for image classifiers of external engines in the inference playground.
 - **Excel uploads** (`.xlsx`, `.xls`, with a choice of sheet) in Data and in batch inference.
-- Settings of the external engines: FLAML's estimators; H2O's maximum number of models, excluded
-  algorithms and class balancing.
+- Settings of the external engines: FLAML's estimators and maximum number of trials; H2O's maximum
+  number of models, excluded algorithms and class balancing.
+- **Multi-label, multi-task and multi-output regression** with all four engines, one model per column.
+- **No time limit** for AutoGluon, FLAML, H2O and the custom mode of the Studio's engine.
+- **ONNX**: export of FLAML's scikit-learn models, and prediction with any ONNX file that reads
+  table rows, on the Registry page.
+- `demo/`, the entry point and lock of the online demo, without PyTorch. A CI job tests it.
 - **Strict CV** in the validation step: the preprocessing is refitted in every fold.
 - `requirements-lite.txt`, a lock without AutoGluon, H2O and Lale, and `scripts/update_locks.py` to
-  regenerate both locks. New extras: `flaml`, `autogluon`, `h2o`, `lale`, `engines`.
+  regenerate the locks. New extras: `flaml`, `autogluon`, `h2o`, `lale`, `engines`.
 - CI: an `engines` job that trains every engine, an `audit` job with a reviewed list of exceptions,
   and `security-bump.yml`, which opens pull requests with security fixes.
 - Docker: a Java runtime for H2O and the `REQUIREMENTS` build argument.
@@ -29,7 +34,7 @@ repository is discontinued.
 ### Changed
 - **The desktop installers bring their own Python**, with the packages of `requirements-lite.txt`.
   The installed app keeps its data in a per-user folder instead of its installation folder.
-- Both locks resolve on Windows, Linux and Apple Silicon macOS (14 or newer). Intel Macs are not
+- The locks resolve on Windows, Linux and Apple Silicon macOS (14 or newer). Intel Macs are not
   supported. `transformers` moved to version 5.
 - Cancelling a job ends every process it started and marks its MLflow run as killed. Closing the
   app stops running jobs.
@@ -46,6 +51,7 @@ repository is discontinued.
 - Every new job loaded and drew the whole interface in its own process before training, which added
   many seconds to its start on Windows and macOS.
 - Jobs with Deep Feature Synthesis failed whenever there was a test split.
+- Training failed at start when PyTorch or Stable Baselines3 was not installed.
 - `strict_cv` ignored text columns and failed with stratified folds.
 - Uploads with an upper-case extension kept it after being converted to CSV.
 - The exported API rejected whole numbers and empty values in decimal columns.
@@ -53,10 +59,9 @@ repository is discontinued.
 - Text models of Multi-AutoML-Interface trained but could not be loaded again.
 
 ### Not carried over
-- PyCaret, TPOT, AutoKeras and AutoGluon's time-series predictor.
-- Multi-task training with H2O and Lale, training without a time limit, ONNX export of the external
-  engines' models, ONNX files in the inference playground, downloads from the Hugging Face Hub, DVC,
-  low disk space warnings and the Render configuration. See section 6.1 of the documentation.
+- PyCaret, TPOT and AutoKeras.
+- Downloads from the Hugging Face Hub, DVC, low disk space warnings and the Render configuration.
+  See section 6.1 of the documentation.
 
 ## [5.12.0] - 2026-11-04
 

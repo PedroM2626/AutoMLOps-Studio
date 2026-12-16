@@ -89,6 +89,12 @@ def _clean_targets(frame: pd.DataFrame, targets: list[str], classification: bool
     return frame
 
 
+def _time_budget(config: dict) -> int | None:
+    """Seconds; 0 in the job asks for no limit, and a job that says nothing gets two minutes."""
+    budget = config.get("time_budget")
+    return 120 if budget is None else int(budget) or None
+
+
 def prepare(config: dict, work_dir: str) -> tuple[TrainSpec, pd.DataFrame | None, list[dict]]:
     """Turn a job configuration into a training request, the holdout rows and the input schema."""
     engine, task = config["engine"], config["task"]
@@ -145,7 +151,7 @@ def prepare(config: dict, work_dir: str) -> tuple[TrainSpec, pd.DataFrame | None
     folds = int((config.get("validation_params") or {}).get("folds") or 0)
     spec = TrainSpec(
         task=task, data_type=data_type, frame=frame, features=features, targets=targets, work_dir=work_dir,
-        time_budget=int(config.get("time_budget") or 120), metric=config.get("optimization_metric"),
+        time_budget=_time_budget(config), metric=config.get("optimization_metric"),
         seed=config["random_state"] if isinstance(config.get("random_state"), int) else 42,
         folds=folds if config.get("validation_strategy") in ("cv", "stratified_cv") else 0,
         n_jobs=int(config.get("n_jobs") or -1), preset=config.get("engine_preset") or "medium_quality",
@@ -339,13 +345,13 @@ def run_external_job(config: dict, log, status_queue) -> None:
             })
             mlflow.log_params({
                 "engine": engine, "task_type": spec.task, "data_type": spec.data_type,
-                "target": ", ".join(spec.targets)[:500], "time_budget_s": spec.time_budget, "seed": spec.seed,
+                "target": ", ".join(spec.targets)[:500], "time_budget_s": spec.time_budget or "no limit", "seed": spec.seed,
                 "requested_metric": spec.metric, "train_rows": len(spec.frame), "features": len(spec.features),
                 **{f"option_{name}": str(value)[:500] for name, value in spec.options.items()},
             })
 
             log(f"[JOB] {label} is training on {len(spec.frame)} rows and {len(spec.features)} features "
-                f"(budget: {spec.time_budget}s)")
+                f"({spec.budget_text}{' per target' if len(spec.targets) > 1 and spec.time_budget else ''})")
             result = importlib.import_module(_MODULES[engine]).train(spec, model_dir)
             log(f"[JOB] {label} finished training. Best model: {result.best_model}")
 

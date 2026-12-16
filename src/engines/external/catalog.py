@@ -59,13 +59,15 @@ ENGINES = {
     "h2o": Engine(
         "h2o", "H2O AutoML",
         "Trains and stacks models on a local Java cluster. Needs a Java runtime.",
-        {(TABULAR, task): "h2o" for task in ("classification", "regression")},
+        {(TABULAR, task): "h2o"
+         for task in ("classification", "regression", "multi_label", "multi_task", "multi_regression")},
         needs_java=True,
     ),
     "lale": Engine(
         "lale", "Lale",
         "Searches a small scikit-learn pipeline (scaler or PCA, then a linear model or a forest).",
-        {(TABULAR, task): "lale" for task in ("classification", "regression")},
+        {(TABULAR, task): "lale"
+         for task in ("classification", "regression", "multi_label", "multi_task", "multi_regression")},
     ),
 }
 
